@@ -28,6 +28,7 @@ use OCP\ICacheFactory;
 use OCP\IConfig;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use Sabre\DAV\Exception\BadRequest;
 use Sabre\DAV\Exception\MethodNotAllowed;
 use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\Server;
@@ -249,6 +250,42 @@ class ChunkingV2PluginTest extends TestCase {
 		$this->response->expects($this->once())->method('setStatus')->with(201);
 
 		$this->assertFalse($this->createPlugin()->beforePut($this->request, $this->response));
+	}
+
+	public static function dataInvalidMtimeHeaders(): array {
+		return [
+			'zero' => ['0'],
+			'negative' => ['-3600'],
+			'one day or less' => ['86400'],
+			'hexadecimal' => ['0x400'],
+			'not numeric' => ['soon'],
+		];
+	}
+
+	#[DataProvider(methodName: 'dataInvalidMtimeHeaders')]
+	public function testBeforeMoveRejectsInvalidMtime(string $mtime): void {
+		$this->expectException(BadRequest::class);
+
+		$storage = $this->createChunkedWriteStorage();
+		$uploadFolder = $this->createUploadFolder($storage);
+		$this->mockTree($uploadFolder, $this->createExistingTarget($storage), $this->createDestinationParent());
+		$this->mockRequest('uploads/admin/upload-id/.target', ['X-OC-MTime' => $mtime]);
+
+		$this->createPlugin()->beforeMove('uploads/admin/upload-id/.target', 'files/admin/dir/f.bin');
+	}
+
+	#[DataProvider(methodName: 'dataInvalidMtimeHeaders')]
+	public function testBeforeMoveRejectsInvalidCtime(string $ctime): void {
+		// the rejected header must be named so the client can fix the right one
+		$this->expectException(BadRequest::class);
+		$this->expectExceptionMessage('X-OC-CTime');
+
+		$storage = $this->createChunkedWriteStorage();
+		$uploadFolder = $this->createUploadFolder($storage);
+		$this->mockTree($uploadFolder, $this->createExistingTarget($storage), $this->createDestinationParent());
+		$this->mockRequest('uploads/admin/upload-id/.target', ['X-OC-CTime' => $ctime]);
+
+		$this->createPlugin()->beforeMove('uploads/admin/upload-id/.target', 'files/admin/dir/f.bin');
 	}
 
 	private function createPlugin(): ChunkingV2Plugin {
