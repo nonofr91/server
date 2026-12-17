@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace OCA\DAV\Upload;
 
 use Exception;
-use InvalidArgumentException;
 use OC\Files\Filesystem;
 use OC\Files\ObjectStore\ObjectStoreStorage;
 use OC\Files\Storage\Wrapper\Encryption;
@@ -19,6 +18,7 @@ use OC\Memcache\Redis;
 use OC_Hook;
 use OCA\DAV\Connector\Sabre\Directory;
 use OCA\DAV\Connector\Sabre\File;
+use OCA\DAV\Connector\Sabre\MtimeSanitizer;
 use OCP\AppFramework\Http;
 use OCP\Files\IMimeTypeDetector;
 use OCP\Files\IRootFolder;
@@ -246,11 +246,11 @@ class ChunkingV2Plugin extends ServerPlugin {
 		// allow sync clients to send the modification and creation time along in a header
 		$updateFileInfo = [];
 		if ($this->server->httpRequest->getHeader('X-OC-MTime') !== null) {
-			$updateFileInfo['mtime'] = $this->sanitizeMtime($this->server->httpRequest->getHeader('X-OC-MTime'));
+			$updateFileInfo['mtime'] = MtimeSanitizer::sanitizeMtime($this->server->httpRequest->getHeader('X-OC-MTime'));
 			$this->server->httpResponse->setHeader('X-OC-MTime', 'accepted');
 		}
 		if ($this->server->httpRequest->getHeader('X-OC-CTime') !== null) {
-			$updateFileInfo['creation_time'] = $this->sanitizeMtime($this->server->httpRequest->getHeader('X-OC-CTime'));
+			$updateFileInfo['creation_time'] = MtimeSanitizer::sanitizeMtime($this->server->httpRequest->getHeader('X-OC-CTime'));
 			$this->server->httpResponse->setHeader('X-OC-CTime', 'accepted');
 		}
 		$updateFileInfo['mimetype'] = \OCP\Server::get(IMimeTypeDetector::class)->detectPath($destinationName);
@@ -345,14 +345,6 @@ class ChunkingV2Plugin extends ServerPlugin {
 		$storage = $this->uploadFolder->getStorage();
 		$targetFile = $this->getUploadFile($targetPath);
 		return [$storage, $targetFile->getInternalPath()];
-	}
-
-	protected function sanitizeMtime(string $mtimeFromRequest): int {
-		if (!is_numeric($mtimeFromRequest)) {
-			throw new InvalidArgumentException('X-OC-MTime header must be an integer (unix timestamp).');
-		}
-
-		return (int)$mtimeFromRequest;
 	}
 
 	/**

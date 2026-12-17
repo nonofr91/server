@@ -251,6 +251,28 @@ class ChunkingV2PluginTest extends TestCase {
 		$this->assertFalse($this->createPlugin()->beforePut($this->request, $this->response));
 	}
 
+	public static function dataInvalidMtimeHeaders(): array {
+		return [
+			'zero' => ['0'],
+			'negative' => ['-3600'],
+			'one day or less' => ['86400'],
+			'hexadecimal' => ['0x400'],
+			'not numeric' => ['soon'],
+		];
+	}
+
+	#[DataProvider(methodName: 'dataInvalidMtimeHeaders')]
+	public function testBeforeMoveRejectsInvalidMtime(string $mtime): void {
+		$this->expectException(\InvalidArgumentException::class);
+
+		$storage = $this->createChunkedWriteStorage();
+		$uploadFolder = $this->createUploadFolder($storage);
+		$this->mockTree($uploadFolder, $this->createExistingTarget($storage), $this->createDestinationParent());
+		$this->mockRequest('uploads/admin/upload-id/.target', ['X-OC-MTime' => $mtime]);
+
+		$this->createPlugin()->beforeMove('uploads/admin/upload-id/.target', 'files/admin/dir/f.bin');
+	}
+
 	private function createPlugin(): ChunkingV2Plugin {
 		$config = $this->createMock(IConfig::class);
 		$config->method('getSystemValue')
