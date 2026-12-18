@@ -625,6 +625,20 @@ class UserMountCache implements IUserMountCache {
 			if ($e->getReason() !== DbalException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
 				throw $e;
 			}
+
+			// The mount already exists, e.g. a share remounted after an
+			// ownership transfer: the kept row can still point at the
+			// previous storage.
+			$update = $this->connection->getQueryBuilder();
+			$update->update('mounts')
+				->set('storage_id', $update->createNamedParameter($rootCacheEntry->getStorageId()))
+				->where($update->expr()->eq('user_id', $update->createNamedParameter($user->getUID())))
+				->andWhere($update->expr()->eq('mount_point_hash', $update->createNamedParameter(hash('xxh128', $mountPoint))))
+				->andWhere($update->expr()->eq('root_id', $update->createNamedParameter($rootCacheEntry->getId())))
+				->andWhere($update->expr()->neq('storage_id', $update->createNamedParameter($rootCacheEntry->getStorageId())));
+			$update->executeStatement();
+
+			unset($this->mountsForUsers[$user->getUID()]);
 		}
 
 		$cachedMount = new CachedMountInfo(
