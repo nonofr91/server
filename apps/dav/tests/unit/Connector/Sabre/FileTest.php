@@ -39,6 +39,7 @@ use OCP\Lock\LockedException;
 use OCP\Server;
 use OCP\Util;
 use PHPUnit\Framework\MockObject\MockObject;
+use Sabre\DAV\Exception\BadRequest;
 use Sabre\DAV\Exception\ServiceUnavailable;
 use Test\HookHelper;
 use Test\TestCase;
@@ -404,13 +405,60 @@ class FileTest extends TestCase {
 		$file = 'foo.txt';
 
 		if ($resultMtime === null) {
-			$this->expectException(\InvalidArgumentException::class);
+			$this->expectException(BadRequest::class);
 		}
 
 		$this->doPut($file, null, $request);
 
 		if ($resultMtime !== null) {
 			$this->assertEquals($resultMtime, $this->getFileInfos($file)['mtime']);
+		}
+	}
+
+	/**
+	 * An invalid X-OC-MTime must reject the upload before the target file is
+	 * replaced - the existing content and mtime have to survive.
+	 */
+	public function testPutInvalidMtimeLeavesExistingFileUntouched(): void {
+		$view = Filesystem::getView();
+		$view->file_put_contents('/foo.txt', 'original content');
+		$view->touch('/foo.txt', 1234567890);
+
+		$request = new Request([
+			'server' => [
+				'HTTP_X_OC_MTIME' => '0',
+			]
+		], $this->requestId, $this->config, null);
+
+		try {
+			$this->doPut('/foo.txt', null, $request);
+			$this->fail('Expected BadRequest to be thrown');
+		} catch (BadRequest) {
+			$this->assertSame('original content', $view->file_get_contents('/foo.txt'));
+			$this->assertSame(1234567890, $view->filemtime('/foo.txt'));
+		}
+	}
+
+	/**
+	 * Same guarantee for X-OC-CTime.
+	 */
+	public function testPutInvalidCtimeLeavesExistingFileUntouched(): void {
+		$view = Filesystem::getView();
+		$view->file_put_contents('/foo.txt', 'original content');
+		$view->touch('/foo.txt', 1234567890);
+
+		$request = new Request([
+			'server' => [
+				'HTTP_X_OC_CTIME' => 'not-a-timestamp',
+			]
+		], $this->requestId, $this->config, null);
+
+		try {
+			$this->doPut('/foo.txt', null, $request);
+			$this->fail('Expected BadRequest to be thrown');
+		} catch (BadRequest) {
+			$this->assertSame('original content', $view->file_get_contents('/foo.txt'));
+			$this->assertSame(1234567890, $view->filemtime('/foo.txt'));
 		}
 	}
 
