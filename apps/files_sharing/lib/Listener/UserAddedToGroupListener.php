@@ -14,12 +14,14 @@ use OCA\Files_Sharing\Notification\Notifier;
 use OCP\Config\IUserConfig;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
+use OCP\Files\NotFoundException;
 use OCP\Group\Events\UserAddedEvent;
 use OCP\IConfig;
 use OCP\IUser;
 use OCP\Notification\IManager as INotificationManager;
 use OCP\Share\IManager;
 use OCP\Share\IShare;
+use Psr\Log\LoggerInterface;
 
 /** @template-implements IEventListener<UserAddedEvent> */
 class UserAddedToGroupListener implements IEventListener {
@@ -30,6 +32,7 @@ class UserAddedToGroupListener implements IEventListener {
 		private readonly IUserConfig $userConfig,
 		private readonly IManager $shareManager,
 		private readonly INotificationManager $notificationManager,
+		private readonly LoggerInterface $logger,
 	) {
 	}
 
@@ -69,8 +72,13 @@ class UserAddedToGroupListener implements IEventListener {
 				continue;
 			}
 
-			// Accept the share if needed
-			$this->shareManager->acceptShare($share, $user->getUID());
+			// A share whose node is unresolvable (e.g. in a Team folder trash)
+			// must not abort the whole membership update.
+			try {
+				$this->shareManager->acceptShare($share, $user->getUID());
+			} catch (NotFoundException $e) {
+				$this->logger->warning('Skipping group share ' . $share->getFullId() . ' for user ' . $user->getUID() . ': node not found', ['exception' => $e]);
+			}
 		}
 	}
 
