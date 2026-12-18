@@ -19,6 +19,7 @@ use OCP\Cache\CappedMemoryCache;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Diagnostics\IEventLogger;
 use OCP\EventDispatcher\IEventDispatcher;
+use OCP\Files\Cache\ICacheEntry;
 use OCP\Files\Config\Event\UserMountAddedEvent;
 use OCP\Files\Config\Event\UserMountRemovedEvent;
 use OCP\Files\Config\Event\UserMountUpdatedEvent;
@@ -212,6 +213,35 @@ class UserMountCacheTest extends TestCase {
 		$cachedMounts = $this->cache->getMountsForUser($user);
 
 		$this->assertCount(0, $cachedMounts);
+	}
+
+	public function testAddMountUpdatesStorageIdOnConflict(): void {
+		$user = $this->userManager->get('u1');
+		$rootId = $this->createCacheEntry('', 10);
+
+		$rootEntry = $this->createMock(ICacheEntry::class);
+		$rootEntry->method('getId')->willReturn($rootId);
+		$rootEntry->method('getStorageId')->willReturn(10);
+		$rootEntry->method('getPath')->willReturn('');
+
+		$this->cache->addMount($user, '/shared/', $rootEntry, 'TestMountProvider');
+
+		// ownership transfer: the same root now lives on a new storage
+		$movedEntry = $this->createMock(ICacheEntry::class);
+		$movedEntry->method('getId')->willReturn($rootId);
+		$movedEntry->method('getStorageId')->willReturn(20);
+		$movedEntry->method('getPath')->willReturn('');
+
+		$this->cache->addMount($user, '/shared/', $movedEntry, 'TestMountProvider');
+
+		$query = $this->connection->getQueryBuilder();
+		$query->select('storage_id')
+			->from('mounts')
+			->where($query->expr()->eq('user_id', $query->createNamedParameter('u1')))
+			->andWhere($query->expr()->eq('mount_point_hash', $query->createNamedParameter(hash('xxh128', '/shared/'))));
+		$storageIds = $query->executeQuery()->fetchAll(\PDO::FETCH_COLUMN);
+
+		$this->assertEquals([20], $storageIds);
 	}
 
 	public function testChangeMounts(): void {
