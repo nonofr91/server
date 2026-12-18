@@ -39,8 +39,14 @@ export type MountEntry = {
 function entryToFolder(ocsEntry: MountEntry): Folder {
 	const path = (ocsEntry.path + '/' + ocsEntry.name).replace(/^\//gm, '')
 	return new Folder({
-		id: ocsEntry.id,
-		source: generateRemoteUrl('dav' + rootPath + '/' + path),
+		// a mount id is not a fileid — a string id keeps getNodesById from
+		// matching the dav node that shares the mount point
+		id: `extstorage-mount-${ocsEntry.id}`,
+		// mount entries are not dav resources: they need a store key that does
+		// not collide with the dav node of the mount point. The pathname still
+		// ends with root + path so node.path stays usable for navigation, and
+		// isDavResource=false keeps dav-only actions (download) off the row.
+		source: generateRemoteUrl('files_external' + rootPath + '/' + path),
 		root: rootPath,
 		owner: getCurrentUser()?.uid || null,
 		permissions: ocsEntry.config.status !== StorageStatus.Success
@@ -48,6 +54,9 @@ function entryToFolder(ocsEntry: MountEntry): Folder {
 			: ocsEntry?.permissions || Permission.READ,
 		attributes: {
 			displayName: path,
+			// id is a node data field, not an attribute — keep the mount id
+			// reachable under a name that survives the node factory
+			mountId: ocsEntry.id,
 			...ocsEntry,
 		},
 	})
