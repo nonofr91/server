@@ -105,6 +105,58 @@ class PreviewMapperTest extends TestCase {
 		return $preview->id;
 	}
 
+	private function previewEntity(int $fileId, int $size = 100, ?string $version = null): Preview {
+		$preview = new Preview();
+		$preview->setFileId($fileId);
+		$preview->setStorageId(1);
+		$preview->setCropped(true);
+		$preview->setMax(true);
+		$preview->setEncrypted(false);
+		$preview->setWidth($size);
+		$preview->setHeight($size);
+		$preview->setSize(100);
+		$preview->setMtime(time());
+		$preview->setMimetype('image/jpeg');
+		$preview->setSourceMimeType('image/jpeg');
+		$preview->setEtag('abcdefg');
+		$preview->setVersion($version);
+		return $preview;
+	}
+
+	public function testInsertIgnoreConflictWritesRow(): void {
+		$preview = $this->previewEntity(4242);
+
+		$this->assertSame(1, $this->previewMapper->insertIgnoreConflict($preview));
+		$this->assertNotNull($preview->getId());
+		$this->assertSame(
+			$this->mimeTypeLoader->getId('image/jpeg'),
+			$preview->getMimetypeId(),
+		);
+	}
+
+	public function testInsertIgnoreConflictReturnsZeroOnDuplicate(): void {
+		$this->assertSame(1, $this->previewMapper->insertIgnoreConflict($this->previewEntity(4242)));
+
+		// a concurrent request building the same specification
+		$this->assertSame(0, $this->previewMapper->insertIgnoreConflict($this->previewEntity(4242)));
+
+		$qb = $this->connection->getQueryBuilder();
+		$qb->select($qb->func()->count('*', 'c'))->from('previews');
+		$this->assertSame(1, (int)$qb->executeQuery()->fetchOne());
+	}
+
+	public function testInsertIgnoreConflictWritesVersionRow(): void {
+		$preview = $this->previewEntity(4242, version: '1000');
+
+		$this->assertSame(1, $this->previewMapper->insertIgnoreConflict($preview));
+		$this->assertSame((string)$preview->getId(), $preview->getVersionId());
+
+		$qb = $this->connection->getQueryBuilder();
+		$qb->select('version')->from('preview_versions')
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($preview->getId())));
+		$this->assertSame('1000', $qb->executeQuery()->fetchOne());
+	}
+
 	/**
 	 * The previews table is joined with preview_versions, which also has a
 	 * file_id column, so the condition has to be qualified with the alias.
