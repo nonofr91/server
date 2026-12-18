@@ -150,6 +150,11 @@ class SharesUpdatedListener implements IEventListener {
 				// (e.g. with LazyUser::getUID()) - like remnant / incorrectly removed user.
 				// Skip this recipient instead of aborting the share operation.
 				$this->logger->debug('Skipping share mount update for unresolvable user ' . $user->getUID(), ['exception' => $e]);
+			} catch (\Throwable $e) {
+				// An unexpected failure must not escape into the calling operation
+				// (e.g. Group::addUser()); the refresh is deferred instead.
+				$this->logger->warning('Share mount update failed for user ' . $user->getUID() . ', marking for refresh', ['exception' => $e]);
+				$this->markUserForRefresh($user);
 			}
 		} else {
 			$this->markUserForRefresh($user);
