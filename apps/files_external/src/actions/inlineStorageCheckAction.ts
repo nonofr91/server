@@ -56,7 +56,9 @@ export const action: IFileAction = {
 				throw new Error(config?.statusMessage || t('files_external', 'There was an error with this external storage.'))
 			}
 
-			span.remove()
+			// the span is only attached to the row once renderInline resolves,
+			// so removing it here is a no-op — a successful check renders nothing
+			return null
 		} catch (error) {
 			// If axios failed or if something else prevented
 			// us from getting the config
