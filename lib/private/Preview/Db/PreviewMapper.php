@@ -59,7 +59,61 @@ class PreviewMapper extends QBMapper {
 	public function insert(Entity $entity): Entity {
 		/** @var Preview $preview */
 		$preview = $entity;
+		$this->prepareInsert($preview);
+		return parent::insert($preview);
+	}
 
+	/**
+	 * Insert the preview, ignoring the unique-constraint race where a
+	 * concurrent request already wrote the same specification.
+	 *
+	 * @return int 1 if the row was written, 0 on conflict
+	 * @throws Exception
+	 */
+	#[Override]
+	public function insertIgnoreConflict(Entity $entity): int {
+		/** @var Preview $preview */
+		$preview = $entity;
+		$this->prepareInsert($preview);
+
+		// IDBConnection::insertIgnoreConflict() binds all values untyped: a
+		// boolean false becomes '' which PostgreSQL rejects for the boolean
+		// columns, so the conflict clause is added to a typed statement here.
+		$properties = $preview->getUpdatedFields();
+		$qb = $this->db->getQueryBuilder();
+		$qb->insert(self::TABLE_NAME);
+		foreach ($properties as $property => $updated) {
+			if ($property === 'id' && $preview->id === null) {
+				continue;
+			}
+			$column = $preview->propertyToColumn($property);
+			$getter = 'get' . ucfirst($property);
+			$type = $this->getParameterTypeForProperty($preview, $property);
+			$qb->setValue($column, $qb->createNamedParameter($preview->$getter(), $type));
+		}
+
+		$sql = $qb->getSQL();
+		$platform = $this->db->getDatabaseProvider();
+		if ($platform === IDBConnection::PLATFORM_MYSQL || $platform === IDBConnection::PLATFORM_MARIADB) {
+			$sql = preg_replace('/^INSERT/i', 'INSERT IGNORE', $sql, 1);
+		} elseif ($platform === IDBConnection::PLATFORM_ORACLE) {
+			// Oracle knows neither INSERT IGNORE nor ON CONFLICT
+			try {
+				$this->db->executeStatement($sql, $qb->getParameters(), $qb->getParameterTypes());
+				return 1;
+			} catch (Exception $e) {
+				if ($e->getReason() === Exception::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+					return 0;
+				}
+				throw $e;
+			}
+		} else {
+			$sql .= ' ON CONFLICT DO NOTHING';
+		}
+		return $this->db->executeStatement($sql, $qb->getParameters(), $qb->getParameterTypes());
+	}
+
+	private function prepareInsert(Preview $preview): void {
 		// The version row reuses the preview id, so it has to exist before it is written.
 		$preview->generateId();
 		$preview->setMimetypeId($this->mimeTypeLoader->getId($preview->getMimeType()));
@@ -74,9 +128,8 @@ class PreviewMapper extends QBMapper {
 					'file_id' => $qb->createNamedParameter($preview->getFileId()),
 				])
 				->executeStatement();
-			$entity->setVersionId((string)$preview->getId());
+			$preview->setVersionId((string)$preview->getId());
 		}
-		return parent::insert($preview);
 	}
 
 	/**

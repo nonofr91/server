@@ -183,7 +183,7 @@ class GeneratorTest extends TestCase {
 		$this->getAutoMock(GeneratorHelper::class)->method('getThumbnail')->willReturn($image);
 
 		$this->getAutoMock(StorageFactory::class)->method('writePreview')->willReturn(7);
-		$this->getAutoMock(PreviewMapper::class)->method('insert')->willReturnArgument(0);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')->willReturn(1);
 
 		$result = $this->generator->getPreview($file, -1, -1);
 
@@ -243,7 +243,7 @@ class GeneratorTest extends TestCase {
 		$maxImage->method('preciseResizeCopy')->willReturn($resized);
 
 		$this->getAutoMock(StorageFactory::class)->method('writePreview')->willReturn(11);
-		$this->getAutoMock(PreviewMapper::class)->method('insert')->willReturnArgument(0);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')->willReturn(1);
 
 		$result = $this->generator->getPreview($file, 1000, 1000);
 
@@ -290,7 +290,7 @@ class GeneratorTest extends TestCase {
 		$this->getAutoMock(GeneratorHelper::class)->method('getImage')->willReturn($image);
 
 		$this->getAutoMock(StorageFactory::class)->method('writePreview')->willReturn(11);
-		$this->getAutoMock(PreviewMapper::class)->method('insert')->willReturnArgument(0);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')->willReturn(1);
 
 		$result = $this->generator->getPreview($file, 100, 100);
 
@@ -332,7 +332,7 @@ class GeneratorTest extends TestCase {
 		$this->getAutoMock(StorageFactory::class)->expects($this->once())
 			->method('writePreview')
 			->willReturn(11);
-		$this->getAutoMock(PreviewMapper::class)->method('insert')->willReturnArgument(0);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')->willReturn(1);
 
 		$result = $this->generator->generatePreviews($file, $this->sizeSpecifications(64, 256, 1024));
 
@@ -375,7 +375,7 @@ class GeneratorTest extends TestCase {
 		$this->getAutoMock(StorageFactory::class)->expects($this->exactly(2))
 			->method('writePreview')
 			->willReturn(11);
-		$this->getAutoMock(PreviewMapper::class)->method('insert')->willReturnArgument(0);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')->willReturn(1);
 
 		$result = $this->generator->generatePreviews($file, $this->sizeSpecifications(64, 256, 1024));
 
@@ -482,8 +482,8 @@ class GeneratorTest extends TestCase {
 				}
 			});
 
-		$this->getAutoMock(PreviewMapper::class)->method('insert')
-			->willReturnCallback(fn (Preview $preview): Preview => $preview);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')
+			->willReturn(1);
 
 		$this->getAutoMock(PreviewMapper::class)->method('update')
 			->willReturnCallback(fn (Preview $preview): Preview => $preview);
@@ -759,10 +759,10 @@ class GeneratorTest extends TestCase {
 		$this->getAutoMock(GeneratorHelper::class)->method('getImage')
 			->willReturn($image);
 
-		$this->getAutoMock(PreviewMapper::class)->method('insert')
-			->willReturnCallback(function (Preview $preview) use ($filename): Preview {
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')
+			->willReturnCallback(function (Preview $preview) use ($filename): int {
 				$this->assertSame($preview->getName(), $filename);
-				return $preview;
+				return 1;
 			});
 
 		$this->getAutoMock(PreviewMapper::class)->method('update')
@@ -844,8 +844,8 @@ class GeneratorTest extends TestCase {
 				return $this->getMockImage(256, 256);
 			});
 
-		$this->getAutoMock(PreviewMapper::class)->method('insert')
-			->willReturnCallback(fn (Preview $preview): Preview => $preview);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')
+			->willReturn(1);
 		$this->getAutoMock(StorageFactory::class)->method('writePreview')
 			->willReturn(1000);
 
@@ -881,8 +881,8 @@ class GeneratorTest extends TestCase {
 			->method('getImage')
 			->willReturn($this->getMockImage(2048, 2048));
 
-		$this->getAutoMock(PreviewMapper::class)->method('insert')
-			->willReturnCallback(fn (Preview $preview): Preview => $preview);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')
+			->willReturn(1);
 		$this->getAutoMock(StorageFactory::class)->method('writePreview')
 			->willReturn(1000);
 
@@ -941,8 +941,8 @@ class GeneratorTest extends TestCase {
 			->method('getImage')
 			->willReturn($this->getMockImage(256, 256, 'resized data'));
 
-		$this->getAutoMock(PreviewMapper::class)->method('insert')
-			->willReturnCallback(fn (Preview $preview): Preview => $preview);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')
+			->willReturn(1);
 		$this->getAutoMock(StorageFactory::class)->method('writePreview')
 			->willReturnCallback(function (Preview $preview, mixed $data) use ($expectProviderResult): int {
 				$this->assertSame($expectProviderResult ? 'provider data' : 'resized data', stream_get_contents($data));
@@ -996,5 +996,42 @@ class GeneratorTest extends TestCase {
 		$this->expectException(NotFoundException::class);
 
 		$this->generator->getPreview($file, 100, 100, false);
+	}
+
+	public function testSavePreviewReturnsEntryWhenWritten(): void {
+		$image = $this->createMock(IImage::class);
+		$image->method('data')->willReturn('image-bytes');
+
+		$this->getAutoMock(StorageFactory::class)->method('writePreview')
+			->willReturn(42);
+		$this->getAutoMock(PreviewMapper::class)->expects($this->once())
+			->method('insertIgnoreConflict')
+			->willReturn(1);
+		$this->getAutoMock(PreviewMapper::class)->expects($this->never())
+			->method('getPreviewForSpecification');
+
+		$entry = new Preview();
+		$this->assertSame($entry, $this->generator->savePreview($entry, $image));
+		$this->assertSame(42, $entry->getSize());
+	}
+
+	public function testSavePreviewFallsBackToExistingOnConflict(): void {
+		$image = $this->createMock(IImage::class);
+		$image->method('data')->willReturn('image-bytes');
+
+		$this->getAutoMock(StorageFactory::class)->method('writePreview')
+			->willReturn(42);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')
+			->willReturn(0);
+		$this->getAutoMock(StorageFactory::class)->expects($this->once())
+			->method('deleteUnreferencedPreview');
+
+		$existing = new Preview();
+		$this->getAutoMock(PreviewMapper::class)->expects($this->once())
+			->method('getPreviewForSpecification')
+			->willReturn($existing);
+
+		$entry = new Preview();
+		$this->assertSame($existing, $this->generator->savePreview($entry, $image));
 	}
 }
