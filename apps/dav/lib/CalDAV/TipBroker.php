@@ -39,6 +39,43 @@ class TipBroker extends Broker {
 	];
 
 	/**
+	 * Processes incoming REQUEST messages.
+	 *
+	 * Replaces the attendee's copy of the event with the organizer's
+	 * version. Organizer-supplied VALARMs are stripped before delivery so
+	 * recipients cannot have alarms pushed on them; carry over the alarms
+	 * the recipient stored on their own copy instead of dropping them.
+	 *
+	 * @param VCalendar $existingObject
+	 *
+	 * @return VCalendar|null
+	 */
+	#[\Override]
+	protected function processMessageRequest(Message $itipMessage, ?VCalendar $existingObject = null) {
+		if ($existingObject === null) {
+			return parent::processMessageRequest($itipMessage, $existingObject);
+		}
+		$componentType = $itipMessage->component;
+		$alarms = [];
+		foreach ($existingObject->$componentType as $component) {
+			$instanceId = isset($component->{'RECURRENCE-ID'}) ? $component->{'RECURRENCE-ID'}->getValue() : 'base';
+			foreach ($component->select('VALARM') as $valarm) {
+				$alarms[$instanceId][] = clone $valarm;
+			}
+		}
+		$newObject = parent::processMessageRequest($itipMessage, $existingObject);
+		if ($newObject !== null && $alarms !== []) {
+			foreach ($newObject->$componentType as $component) {
+				$instanceId = isset($component->{'RECURRENCE-ID'}) ? $component->{'RECURRENCE-ID'}->getValue() : 'base';
+				foreach ($alarms[$instanceId] ?? [] as $valarm) {
+					$component->add($valarm);
+				}
+			}
+		}
+		return $newObject;
+	}
+
+	/**
 	 * Processes incoming CANCEL messages.
 	 *
 	 * This is a message from an organizer, and means that either an

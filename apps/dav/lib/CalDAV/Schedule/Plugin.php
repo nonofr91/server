@@ -257,9 +257,14 @@ class Plugin extends \Sabre\CalDAV\Schedule\Plugin {
 		/** @var VEvent|null $vevent */
 		$vevent = $iTipMessage->message->VEVENT ?? null;
 
-		// Strip VALARMs from incoming VEVENT
-		if ($vevent && isset($vevent->VALARM)) {
-			$vevent->remove('VALARM');
+		// Strip VALARMs from every incoming component, not only the first
+		// one: recurring requests can carry overridden instances whose
+		// alarms would otherwise be pushed onto the recipient's copy.
+		$componentType = $iTipMessage->component;
+		foreach ($iTipMessage->message->$componentType as $component) {
+			if (isset($component->VALARM)) {
+				$component->remove('VALARM');
+			}
 		}
 
 		parent::scheduleLocalDelivery($iTipMessage);
