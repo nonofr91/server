@@ -12,6 +12,7 @@ namespace OC\AppFramework\Http;
 use OC\Security\CSRF\CsrfToken;
 use OC\Security\CSRF\CsrfTokenManager;
 use OC\Security\TrustedDomainHelper;
+use OCP\AppFramework\Http;
 use OCP\IConfig;
 use OCP\IRequest;
 use OCP\IRequestId;
@@ -88,7 +89,7 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 	/**
 	 * Deferred decoding error from the request body, if any.
 	 */
-	private ?\JsonException $decodingException = null;
+	private ?RequestDecodingException $decodingException = null;
 
 	/**
 	 * @param array $vars Associative request data with the following optional keys:
@@ -391,8 +392,20 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 				try {
 					$params = json_decode($content, true, flags:JSON_THROW_ON_ERROR);
 				} catch (\JsonException $e) {
-					$this->decodingException = $e;
+					$this->decodingException = new RequestDecodingException(
+						'Could not decode JSON request body: ' . $e->getMessage(),
+						Http::STATUS_BAD_REQUEST,
+						$e,
+					);
 				}
+			} elseif ((int)$this->getHeader('Content-Length') > 0) {
+				// A declared body that never arrives was dropped or truncated on
+				// the way in (post_max_size, proxy limit, aborted upload); without
+				// a decoding error the controller fails later on missing parameters.
+				$this->decodingException = new RequestDecodingException(
+					'Request body is empty although Content-Length declares ' . $this->getHeader('Content-Length') . ' bytes',
+					Http::STATUS_REQUEST_ENTITY_TOO_LARGE,
+				);
 			}
 			if (\is_array($params) && \count($params) > 0) {
 				$this->items['params'] = $params;
@@ -418,6 +431,9 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 
 	#[\Override]
 	public function throwDecodingExceptionIfAny(): void {
+		// Body decoding is lazy, so the guard must trigger it itself: entry
+		// points call this before dispatch, when params have not been read yet.
+		$this->decodeContent();
 		if ($this->decodingException !== null) {
 			throw $this->decodingException;
 		}

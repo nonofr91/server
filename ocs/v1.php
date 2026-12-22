@@ -7,6 +7,7 @@ declare(strict_types=1);
  * SPDX-FileCopyrightText: 2016 ownCloud, Inc.
  * SPDX-License-Identifier: AGPL-3.0-only
  */
+use OC\AppFramework\Http\RequestDecodingException;
 use OC\NavigationManager;
 use OC\OCS\ApiHelper;
 use OC\Route\Router;
@@ -97,6 +98,9 @@ require_once __DIR__ . '/../lib/OC.php';
 		http_response_code(405);
 	} catch (LoginException $e) {
 		ApiHelper::respond(OCSController::RESPOND_UNAUTHORISED, 'Unauthorised');
+	} catch (RequestDecodingException $e) {
+		Server::get(LoggerInterface::class)->warning($e->getMessage(), ['exception' => $e]);
+		ApiHelper::respond($e->getHttpStatus(), $e->getMessage() . "\n");
 	} catch (\Exception $e) {
 		Server::get(LoggerInterface::class)->error($e->getMessage(), ['exception' => $e]);
 

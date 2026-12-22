@@ -9,8 +9,10 @@
 namespace Test\AppFramework\Http;
 
 use OC\AppFramework\Http\Request;
+use OC\AppFramework\Http\RequestDecodingException;
 use OC\Security\CSRF\CsrfToken;
 use OC\Security\CSRF\CsrfTokenManager;
+use OCP\AppFramework\Http;
 use OCP\IConfig;
 use OCP\IRequestId;
 
@@ -321,6 +323,80 @@ class RequestTest extends \Test\TestCase {
 		$this->assertEquals('POST', $request->method);
 		$result = $request->post;
 		// ensure there's no error attempting to decode the content
+	}
+
+	public function testEmptyJsonPostWithDeclaredContentLength(): void {
+		global $data;
+		// a body declared but never delivered (post_max_size, proxy truncation)
+		$data = '';
+		$vars = [
+			'method' => 'POST',
+			'server' => ['CONTENT_TYPE' => 'application/json; utf-8', 'CONTENT_LENGTH' => '1048576'],
+		];
+
+		$request = new Request(
+			$vars,
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+
+		// the pre-dispatch guard decodes the body itself and surfaces the drop;
+		// in production order no magic property is read beforehand
+		try {
+			$request->throwDecodingExceptionIfAny();
+			$this->fail('expected a RequestDecodingException');
+		} catch (RequestDecodingException $e) {
+			$this->assertSame(Http::STATUS_REQUEST_ENTITY_TOO_LARGE, $e->getHttpStatus());
+			$this->assertStringContainsString('1048576', $e->getMessage());
+		}
+	}
+
+	public function testEmptyJsonPostWithoutDeclaredContentLength(): void {
+		global $data;
+		$data = '';
+		$vars = [
+			'method' => 'POST',
+			'server' => ['CONTENT_TYPE' => 'application/json; utf-8'],
+		];
+
+		$request = new Request(
+			$vars,
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+
+		// chunked/undeclared bodies may legitimately be empty: no decoding error
+		$request->throwDecodingExceptionIfAny();
+		$this->assertSame([], $request->post);
+	}
+
+	public function testMalformedJsonPostThrowsOnGuard(): void {
+		global $data;
+		$data = '{broken';
+		$vars = [
+			'method' => 'POST',
+			'server' => ['CONTENT_TYPE' => 'application/json; utf-8'],
+		];
+
+		$request = new Request(
+			$vars,
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+
+		try {
+			$request->throwDecodingExceptionIfAny();
+			$this->fail('expected a RequestDecodingException');
+		} catch (RequestDecodingException $e) {
+			$this->assertSame(Http::STATUS_BAD_REQUEST, $e->getHttpStatus());
+			$this->assertInstanceOf(\JsonException::class, $e->getPrevious());
+		}
 	}
 
 	public function testPatch(): void {
