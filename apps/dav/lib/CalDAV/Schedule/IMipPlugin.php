@@ -16,6 +16,7 @@ use OCP\Defaults;
 use OCP\IAppConfig;
 use OCP\IUser;
 use OCP\IUserSession;
+use OCP\Mail\Headers\AutoSubmitted;
 use OCP\Mail\IEmailValidator;
 use OCP\Mail\IMailer;
 use OCP\Mail\Provider\Address;
@@ -102,12 +103,20 @@ class IMipPlugin extends SabreIMipPlugin {
 	#[\Override]
 	public function schedule(Message $iTipMessage) {
 
-		// Not sending any emails if the system considers the update insignificant
+		// An insignificant REQUEST still has to reach attendees: their
+		// calendar clients need the new .ics to resync (e.g. after an
+		// attendee-only edit), but the mail does not need a rendered body -
+		// clients process the calendar part without surfacing a "meeting
+		// updated" message nobody can act on.
+		$bodylessUpdate = false;
 		if (!$iTipMessage->significantChange) {
-			if (!$iTipMessage->scheduleStatus) {
-				$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
+			if (strcasecmp($iTipMessage->method, 'REQUEST') !== 0) {
+				if (!$iTipMessage->scheduleStatus) {
+					$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
+				}
+				return;
 			}
-			return;
+			$bodylessUpdate = true;
 		}
 
 		if (parse_url($iTipMessage->sender, PHP_URL_SCHEME) !== 'mailto'
@@ -189,7 +198,7 @@ class IMipPlugin extends SabreIMipPlugin {
 		// No VEvents in the message at all - this shouldn't happen if there is significant change yet here we are
 		// The scheduling status is debatable
 		if (empty($modifiedInstances)) {
-			$this->logger->warning('iTip message said the change was significant but the message contained no VEvents');
+			$this->logger->warning('iTip message contained no VEvents');
 			$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
 			return;
 		}
@@ -251,7 +260,7 @@ class IMipPlugin extends SabreIMipPlugin {
 			$senderName = $this->getSenderNameFor($sender);
 		}
 
-		$template = match ($method) {
+		$template = $bodylessUpdate ? null : match ($method) {
 			self::METHOD_REPLY => $this->imipService->buildReplyEmail($iTipMessage, $vEvent, $recipient, $recipientName, $sender, $senderName),
 			self::METHOD_CANCEL => $this->imipService->buildCancellationEmail($vEvent, $recipient, $recipientName, $sender, $senderName),
 			default => $this->imipService->buildRequestEmail($iTipMessage, $vEvent, $oldVevent, $attendee, $recipient, $recipientName, $sender, $senderName, $lastOccurrence),
@@ -290,9 +299,15 @@ class IMipPlugin extends SabreIMipPlugin {
 				$message->setTo(
 					(new Address($recipient, $recipientName))
 				);
-				$message->setSubject($template->renderSubject());
-				$message->setBodyPlain($template->renderText());
-				$message->setBodyHtml($template->renderHtml());
+				if ($template === null) {
+					$message->setSubject($this->imipService->getBodylessUpdateSubject($vEvent));
+					$message->setBodyPlain('');
+					$message->setBodyHtml('');
+				} else {
+					$message->setSubject($template->renderSubject());
+					$message->setBodyPlain($template->renderText());
+					$message->setBodyHtml($template->renderHtml());
+				}
 				// Adding name=event.ics is a trick to make the invitation also appear
 				// as a file attachment in mail clients like Thunderbird or Evolution.
 				$message->setAttachments((new Attachment(
@@ -313,7 +328,14 @@ class IMipPlugin extends SabreIMipPlugin {
 				$message->setReplyTo(
 					(($senderName !== null) ? [$sender => $senderName] : [$sender])
 				);
-				$message->useTemplate($template);
+				if ($template === null) {
+					$message->setSubject($this->imipService->getBodylessUpdateSubject($vEvent));
+					$message->setPlainBody('');
+					$message->setHtmlBody('');
+					$message->setAutoSubmitted(AutoSubmitted::VALUE_AUTO_GENERATED);
+				} else {
+					$message->useTemplate($template);
+				}
 				// Using a different content type because Symfony Mailer/Mime will append the name to
 				// the content type header and attachInline does not allow null.
 				$message->attachInline(
