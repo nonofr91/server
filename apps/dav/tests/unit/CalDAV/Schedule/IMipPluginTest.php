@@ -184,6 +184,36 @@ class IMipPluginTest extends TestCase {
 		$this->assertEquals('1.0', $message->getScheduleStatus());
 	}
 
+	/**
+	 * An insignificant REQUEST for a local attendee was already stored by
+	 * scheduleLocalDelivery (status 1.2): the bodyless email must not
+	 * duplicate it, and the success status stays untouched.
+	 */
+	public function testNoBodylessMailAfterLocalDelivery(): void {
+		$message = new Message();
+		$message->method = 'REQUEST';
+		$message->message = new VCalendar();
+		$message->message->add('VEVENT', array_merge([
+			'UID' => 'uid-1234',
+			'SEQUENCE' => 1,
+			'SUMMARY' => 'Fellowship meeting',
+			'DTSTART' => new \DateTime('2016-01-01 00:00:00')
+		], []));
+		$message->message->VEVENT->add('ORGANIZER', 'mailto:gandalf@wiz.ard');
+		$message->message->VEVENT->add('ATTENDEE', 'mailto:' . 'frodo@hobb.it', ['RSVP' => 'TRUE']);
+		$message->sender = 'mailto:gandalf@wiz.ard';
+		$message->senderName = 'Mr. Wizard';
+		$message->recipient = 'mailto:' . 'frodo@hobb.it';
+		$message->significantChange = false;
+		$message->scheduleStatus = '1.2;Message delivered locally';
+
+		$this->mailer->expects(self::never())
+			->method('send');
+
+		$this->plugin->schedule($message);
+		$this->assertEquals('1.2', $message->getScheduleStatus());
+	}
+
 	public function testParsingSingle(): void {
 		$message = new Message();
 		$message->method = 'REQUEST';

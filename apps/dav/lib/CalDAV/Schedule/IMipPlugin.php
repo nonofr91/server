@@ -116,6 +116,11 @@ class IMipPlugin extends SabreIMipPlugin {
 				}
 				return;
 			}
+			// A local attendee already received the update through
+			// scheduleLocalDelivery; a bodyless email would duplicate it.
+			if ($iTipMessage->scheduleStatus === '1.2;Message delivered locally') {
+				return;
+			}
 			$bodylessUpdate = true;
 		}
 
