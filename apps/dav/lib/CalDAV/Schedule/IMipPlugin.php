@@ -32,6 +32,7 @@ use Sabre\VObject\Component\VCalendar;
 use Sabre\VObject\Component\VEvent;
 use Sabre\VObject\ITip\Message;
 use Sabre\VObject\Parameter;
+use Sabre\VObject\Property;
 use Sabre\VObject\Reader;
 
 /**
@@ -109,6 +110,7 @@ class IMipPlugin extends SabreIMipPlugin {
 		// clients process the calendar part without surfacing a "meeting
 		// updated" message nobody can act on.
 		$bodylessUpdate = false;
+		$insignificantRequest = false;
 		if (!$iTipMessage->significantChange) {
 			if (strcasecmp($iTipMessage->method, 'REQUEST') !== 0) {
 				if (!$iTipMessage->scheduleStatus) {
@@ -118,10 +120,10 @@ class IMipPlugin extends SabreIMipPlugin {
 			}
 			// A local attendee already received the update through
 			// scheduleLocalDelivery; a bodyless email would duplicate it.
-			if ($iTipMessage->scheduleStatus === '1.2;Message delivered locally') {
+			if ($iTipMessage->getScheduleStatus() === '1.2') {
 				return;
 			}
-			$bodylessUpdate = true;
+			$insignificantRequest = true;
 		}
 
 		if (parse_url($iTipMessage->sender, PHP_URL_SCHEME) !== 'mailto'
@@ -191,6 +193,39 @@ class IMipPlugin extends SabreIMipPlugin {
 			));
 
 			$modifiedInstances = $changedInstances !== [] ? $changedInstances : $allInstances;
+
+			if ($insignificantRequest) {
+				// The broker's significant-property set is narrower than what
+				// the email renders (e.g. URL is diffed in the body but not
+				// flagged significant): any rendered diff still deserves the
+				// full mail, while a message carrying no diff at all has
+				// nothing to resync either.
+				$anyDiff = false;
+				$visibleDiff = false;
+				foreach ($allInstances as $pair) {
+					if ($pair['old'] === null) {
+						$anyDiff = true;
+						$visibleDiff = true;
+						break;
+					}
+					$diff = $this->imipService->diffInstance($pair['new'], $pair['old']);
+					if ($diff !== []) {
+						$anyDiff = true;
+						if (array_diff($diff, ['SEQUENCE', 'LAST-MODIFIED']) !== []) {
+							$visibleDiff = true;
+							break;
+						}
+					}
+					if ($this->attendeeListChanged($pair['new'], $pair['old'])) {
+						$anyDiff = true;
+					}
+				}
+				if (!$anyDiff) {
+					$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
+					return;
+				}
+				$bodylessUpdate = !$visibleDiff;
+			}
 		}
 		// For CANCEL/REPLY only ever consume the new instance, so there's no old instance to diff against or compare
 		else {
@@ -308,6 +343,8 @@ class IMipPlugin extends SabreIMipPlugin {
 					$message->setSubject($this->imipService->getBodylessUpdateSubject($vEvent));
 					$message->setBodyPlain('');
 					$message->setBodyHtml('');
+					// The provider IMessage interface exposes no custom headers:
+					// Auto-Submitted is only set on the Symfony mailer path.
 				} else {
 					$message->setSubject($template->renderSubject());
 					$message->setBodyPlain($template->renderText());
@@ -395,6 +432,23 @@ class IMipPlugin extends SabreIMipPlugin {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Whether the attendee list differs between two versions of the same
+	 * instance; diffInstance() only covers event properties, but an
+	 * attendee-set change still justifies resyncing the .ics.
+	 */
+	private function attendeeListChanged(VEvent $newEvent, VEvent $oldEvent): bool {
+		$list = static fn (VEvent $event): array => array_map(
+			static fn (Property $attendee): string => strtolower($attendee->getValue()),
+			$event->select('ATTENDEE')
+		);
+		$new = $list($newEvent);
+		$old = $list($oldEvent);
+		sort($new);
+		sort($old);
+		return $new !== $old;
 	}
 
 	/**
