@@ -1112,4 +1112,45 @@ class TipBrokerTest extends TestCase {
 		$this->assertEquals('-PT30M', $result->VEVENT[1]->select('VALARM')[0]->TRIGGER->getValue());
 	}
 
+	public function testProcessMessageRequestMatchesAlarmsAcrossRecurrenceIdFormats(): void {
+		// the recipient's stored copy keys the override with a TZID while the
+		// incoming REQUEST expresses the same instance in UTC: a raw string
+		// match would lose the recipient's alarm
+		$existingCalendar = clone $this->vCalendar2a;
+		$override = $existingCalendar->add('VEVENT', []);
+		$override->add('UID', $existingCalendar->VEVENT[0]->UID->getValue());
+		$override->add('RECURRENCE-ID', '20240715T080000', ['TZID' => 'America/Toronto']);
+		$overrideAlarm = $override->add('VALARM', []);
+		$overrideAlarm->add('ACTION', 'DISPLAY');
+		$overrideAlarm->add('TRIGGER', '-PT30M');
+
+		$request = new Message();
+		$request->method = 'REQUEST';
+		$request->uid = $existingCalendar->VEVENT[0]->UID->getValue();
+		$request->component = 'VEVENT';
+		$request->sender = 'mailto:organizer@example.org';
+		$request->sequence = 5;
+		$request->message = new VCalendar();
+		/** @var \Sabre\VObject\Component\VEvent $requestEvent */
+		$requestEvent = $request->message->add('VEVENT', []);
+		$requestEvent->add('UID', $request->uid);
+		$requestEvent->add('SEQUENCE', 5);
+		$requestEvent->add('DTSTART', '20240701T080000', ['TZID' => 'America/Toronto']);
+		$requestEvent->add('RRULE', 'FREQ=WEEKLY;COUNT=12');
+		/** @var \Sabre\VObject\Component\VEvent $requestOverride */
+		$requestOverride = $request->message->add('VEVENT', []);
+		$requestOverride->add('UID', $request->uid);
+		// 20240715T080000 America/Toronto (EDT, UTC-4) == 20240715T120000Z
+		$requestOverride->add('RECURRENCE-ID', '20240715T120000Z');
+		$requestOverride->add('DTSTART', '20240715T120000Z');
+
+		$result = $this->invokePrivate($this->broker, 'processMessageRequest', [$request, $existingCalendar]);
+
+		$this->assertNotNull($result);
+		$this->assertCount(2, $result->VEVENT);
+		$this->assertCount(0, $result->VEVENT[0]->select('VALARM'));
+		$this->assertCount(1, $result->VEVENT[1]->select('VALARM'));
+		$this->assertEquals('-PT30M', $result->VEVENT[1]->select('VALARM')[0]->TRIGGER->getValue());
+	}
+
 }

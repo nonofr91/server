@@ -261,7 +261,7 @@ class Plugin extends \Sabre\CalDAV\Schedule\Plugin {
 		// one: recurring requests can carry overridden instances whose
 		// alarms would otherwise be pushed onto the recipient's copy.
 		$componentType = $iTipMessage->component;
-		foreach ($iTipMessage->message->$componentType as $component) {
+		foreach ($iTipMessage->message->select($componentType) as $component) {
 			if (isset($component->VALARM)) {
 				$component->remove('VALARM');
 			}

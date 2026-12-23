@@ -132,7 +132,50 @@ class PluginTest extends TestCase {
 		$this->plugin->beforeMove(self::SOURCE_PATH, self::RESTORE_PATH);
 		$this->plugin->afterMove(self::SOURCE_PATH, self::RESTORE_PATH);
 
-		$this->assertSame('5', $emittedSequence);
+		$this->assertSame('6', $emittedSequence); // stored 4, CANCEL carried 5: the restore must clear it
+	}
+
+	public function testOrganizerRestoreBumpsEveryComponentToTheSeriesRevision(): void {
+		// The master carries SEQUENCE:4 while a recurrence exception has no
+		// SEQUENCE of its own: bumping each component independently would
+		// stamp the exception 1, older than the CANCEL's 5. All components
+		// share the series revision instead.
+		$object = new DeletedCalendarObject(
+			'42.ics',
+			[
+				'id' => 42,
+				'uri' => 'event-deleted.ics',
+				'calendardata' => "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:event-1\r\nDTSTAMP:20260101T000000Z\r\nSEQUENCE:4\r\nDTSTART:20260101T100000Z\r\nDTEND:20260101T110000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Team meeting\r\nORGANIZER:mailto:owner@example.com\r\nATTENDEE:mailto:attendee@example.com\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:event-1\r\nRECURRENCE-ID:20260108T100000Z\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260108T140000Z\r\nDTEND:20260108T150000Z\r\nSUMMARY:Team meeting (moved)\r\nORGANIZER:mailto:owner@example.com\r\nATTENDEE:mailto:attendee@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+				'calendarid' => 7,
+				'calendaruri' => 'personal',
+				'calendarprincipaluri' => 'principals/users/owner',
+				'etag' => '"abc"',
+				'size' => 200,
+				'deleted_at' => 1700000000,
+			],
+			'principals/users/user',
+			$this->createMock(CalDavBackend::class),
+		);
+		$this->tree->method('getNodeForPath')->willReturnMap([
+			['calendars/user/trashbin/restore', new RestoreTarget()],
+			[self::SOURCE_PATH, $object],
+		]);
+
+		$emittedSequences = [];
+		$this->server->expects($this->once())
+			->method('emit')
+			->with('calendarObjectChange')
+			->willReturnCallback(function (string $event, array $args) use (&$emittedSequences): bool {
+				foreach ($args[2]->select('VEVENT') as $component) {
+					$emittedSequences[] = (string)$component->SEQUENCE;
+				}
+				return true;
+			});
+
+		$this->plugin->beforeMove(self::SOURCE_PATH, self::RESTORE_PATH);
+		$this->plugin->afterMove(self::SOURCE_PATH, self::RESTORE_PATH);
+
+		$this->assertSame(['6', '6'], $emittedSequences);
 	}
 
 	public function testOrganizerRestoreBumpsSequenceWithUppercaseMailto(): void {
@@ -169,7 +212,7 @@ class PluginTest extends TestCase {
 		$this->plugin->beforeMove(self::SOURCE_PATH, self::RESTORE_PATH);
 		$this->plugin->afterMove(self::SOURCE_PATH, self::RESTORE_PATH);
 
-		$this->assertSame('5', $emittedSequence);
+		$this->assertSame('6', $emittedSequence); // stored 4, CANCEL carried 5: the restore must clear it
 	}
 
 	public function testRestoreWithUriTypedOrganizerDoesNotFail(): void {
@@ -208,7 +251,7 @@ class PluginTest extends TestCase {
 		$this->plugin->beforeMove(self::SOURCE_PATH, self::RESTORE_PATH);
 		$this->plugin->afterMove(self::SOURCE_PATH, self::RESTORE_PATH);
 
-		$this->assertSame('5', $emittedSequence);
+		$this->assertSame('6', $emittedSequence); // stored 4, CANCEL carried 5: the restore must clear it
 		$this->assertInstanceOf(\Sabre\VObject\Property\ICalendar\CalAddress::class, $emittedOrganizer);
 		$this->assertSame('mailto:owner@example.com', $emittedOrganizer->getNormalizedValue());
 	}

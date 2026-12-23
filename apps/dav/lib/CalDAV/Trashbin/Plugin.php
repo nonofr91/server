@@ -116,6 +116,9 @@ class Plugin extends ServerPlugin {
 				try {
 					$restoredData = $this->bumpSchedulingRevision($sourceNode);
 					if ($restoredData !== null) {
+						// The MOVE-into-restore persists through this same
+						// node instance: sabre's Tree caches nodes by path,
+						// so moveInto resolves the object mutated here.
 						$sourceNode->setRestoredData($restoredData);
 					}
 				} catch (\Throwable $e) {
@@ -147,21 +150,33 @@ class Plugin extends ServerPlugin {
 			return null;
 		}
 		$now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-		$bumped = false;
+		// Every component of a series shares the organizer's revision:
+		// recurrence exceptions without their own SEQUENCE must land on the
+		// same value as the master, not restart at 1.
+		$maxSequence = 0;
+		$schedulingComponents = [];
 		foreach ($vCal->getComponents() as $component) {
 			if (!isset($component->ORGANIZER) && !isset($component->ATTENDEE)) {
 				continue;
 			}
+			$schedulingComponents[] = $component;
 			$sequence = isset($component->SEQUENCE) ? (int)$component->SEQUENCE->getValue() : 0;
-			$component->{'SEQUENCE'} = $sequence + 1;
+			$maxSequence = max($maxSequence, $sequence);
+		}
+		if ($schedulingComponents === []) {
+			$vCal->destroy();
+			return null;
+		}
+		// The deletion already notified attendees with a CANCEL carrying
+		// the stored revision + 1: the restore must clear that sequence,
+		// not just equal it, or clients comparing by sequence alone would
+		// discard the re-invitation as an already seen revision.
+		$targetSequence = $maxSequence + 2;
+		foreach ($schedulingComponents as $component) {
+			$component->{'SEQUENCE'} = $targetSequence;
 			if (isset($component->DTSTAMP)) {
 				$component->DTSTAMP->setDateTime($now);
 			}
-			$bumped = true;
-		}
-		if (!$bumped) {
-			$vCal->destroy();
-			return null;
 		}
 		$this->normalizeCalAddresses($vCal);
 		$data = $vCal->serialize();
@@ -259,6 +274,10 @@ class Plugin extends ServerPlugin {
 				// calendar by its real URI under the owner's home.
 				$calendarPath = implode('/', [CalDAVPlugin::CALENDAR_ROOT, $principalName, $restoredObject->getSourceCalendarUri()]);
 
+				// Unlike the PUT pipeline, $modified annotations written by
+				// processICalendarChange (SCHEDULE-STATUS parameters) are not
+				// re-persisted here: delivery status is transient and the
+				// restored organizer copy intentionally mirrors a client PUT.
 				$modified = false;
 				$this->server->emit('calendarObjectChange', [
 					$this->server->httpRequest,
