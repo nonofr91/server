@@ -702,8 +702,10 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase {
 
 		$reflectionClass = new \ReflectionClass($this);
 		// TestCase::getName() was renamed to name() in PHPUnit 10; apps vendoring PHPUnit 9 only have getName()
+		// PHPUnit 9's getName() defaults to withDataSet=true, returning e.g. "testX with data set #0" -
+		// getName(false) returns the bare method name ReflectionClass::getMethod() needs.
 		/** @psalm-suppress InternalMethod,UndefinedMethod */
-		$testMethod = method_exists($this, 'name') ? $this->name() : $this->getName();
+		$testMethod = method_exists(\PHPUnit\Framework\TestCase::class, 'name') ? $this->name() : $this->getName(false);
 		$reflectionMethod = $reflectionClass->getMethod($testMethod);
 		$doc = ($reflectionClass->getDocComment() ?: '') . "\n" . ($reflectionMethod->getDocComment() ?: '');
 
