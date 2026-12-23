@@ -133,6 +133,26 @@ class InternalTest extends TestCase {
 		$this->assertFalse((bool)ini_get('session.use_cookies'));
 	}
 
+	/**
+	 * A request writes to a session whose stored data gained keys after this
+	 * request's snapshot was taken. The write must reread the store first, or
+	 * the other request's commit is lost (e.g. the share-auth entry written by
+	 * the authenticate POST, seen as a spurious 401 on the next request).
+	 */
+	public function testWriteAfterForeignCommitKeepsForeignData(): void {
+		$session = $this->startRequest();
+		$id = $session->getId();
+
+		// Another request commits to the same session while this one is running
+		file_put_contents($this->getStoragePath($id), serialize(['foreign' => 'entry']));
+
+		$session->set('LAST_ACTIVITY', $this->now);
+		$session->close();
+
+		$this->assertSame('entry', $this->readStoredSession($id)['foreign'] ?? null);
+		$this->assertSame($this->now, $this->readStoredSession($id)['LAST_ACTIVITY'] ?? null);
+	}
+
 	public function testRegenerateIdSendsCookieAfterReopen(): void {
 		$session = $this->startRequest();
 		$session->close();
@@ -205,6 +225,22 @@ class InternalTest extends TestCase {
 		$this->assertFalse($staleSession->exists('foo'));
 		$this->assertFalse($staleSession->exists(Internal::SUPERSEDED_AT));
 		$this->assertFalse((bool)ini_get('session.use_cookies'));
+	}
+
+	/**
+	 * The browser sends a session id that the storage no longer has (expired
+	 * file, node-local storage, cleanup job). The id must be replaced even
+	 * when the ini default disables strict mode: accepting it would let the
+	 * next write store an empty session over what that id held elsewhere.
+	 */
+	public function testStoredIdMissingIsReplacedWithStrictModeOffInIni(): void {
+		ini_set('session.use_strict_mode', '0');
+		$lostId = 'lostSessionId0123456789abcdef';
+
+		$session = $this->startRequest($lostId);
+
+		$this->assertNotSame($lostId, $session->getId());
+		$this->assertFileDoesNotExist($this->getStoragePath($lostId));
 	}
 
 	public function testRequestStartingWithinGracePeriodGetsFreshSessionWithoutCookie(): void {
