@@ -485,8 +485,7 @@ $CONFIG = [
 	 * potential other session backends like Redis.
 	 *
 	 * This may lead to sessions being available for longer than what ``session_lifetime`` uses but
-	 * comes with performance benefits as sessions are no longer a locking operation for concurrent
-	 * requests.
+	 * comes with performance benefits as the session storage is not written on every request.
 	 */
 	'session_relaxed_expiry' => false,
 

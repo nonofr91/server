@@ -109,8 +109,10 @@ class Internal extends Session {
 	 */
 	#[\Override]
 	public function remove(string $key) {
-		if (isset($_SESSION[$key])) {
-			unset($_SESSION[$key]);
+		$reopened = $this->reopen();
+		unset($_SESSION[$key]);
+		if ($reopened) {
+			$this->close();
 		}
 	}
 
@@ -244,7 +246,8 @@ class Internal extends Session {
 			'cookie_samesite' => 'Lax',
 			'use_cookies' => $sendCookie,
 			// An id that is not in the storage must never be accepted: on the
-			// next write the empty session would overwrite what it held.
+			// next write the empty session would overwrite what it held. Needs
+			// handler id validation (files, redis and memcached provide it).
 			'use_strict_mode' => true,
 		];
 		// session_start() options stay set for the rest of the request
@@ -252,8 +255,8 @@ class Internal extends Session {
 			$sessionParams['use_strict_mode'] = false;
 		}
 		// Read the session but release it right away: writes reopen it and
-		// reread the stored data first, so a commit made by another request
-		// while this one is running is not overwritten on close.
+		// reread the stored data first, so a commit another request made since
+		// this one started is picked up instead of overwritten.
 		$sessionParams['read_and_close'] = $readAndClose;
 		$this->invoke('session_start', [$sessionParams]);
 		$this->sessionClosed = !$this->isActive();
@@ -317,11 +320,10 @@ class Internal extends Session {
 		}
 		$_SESSION = [];
 		$this->cookieAllowed = $atRequestStart && $this->timeFactory->getTime() - $supersededAt >= self::SUPERSEDED_GRACE_PERIOD;
-		$freshId = $this->invoke('session_create_id', [], true);
-		if (is_string($freshId) && $this->invoke('session_id', [$freshId], true) !== false) {
-			// The fresh id is unique to this request, keeping it open loses no commit
-			$this->startSession(readAndClose: false, sendCookie: $this->cookieAllowed);
-		}
+		// session_id('') lets the handler mint a fresh id under strict-mode
+		// validation; it is unique to this request so keeping it open loses no commit
+		$this->invoke('session_id', [''], true);
+		$this->startSession(readAndClose: false, sendCookie: $this->cookieAllowed);
 		$this->sessionClosed = !$this->isActive();
 	}
 }
