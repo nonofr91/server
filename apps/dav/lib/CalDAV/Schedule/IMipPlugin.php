@@ -16,6 +16,7 @@ use OCP\Defaults;
 use OCP\IAppConfig;
 use OCP\IUser;
 use OCP\IUserSession;
+use OCP\Mail\Headers\AutoSubmitted;
 use OCP\Mail\IEmailValidator;
 use OCP\Mail\IMailer;
 use OCP\Mail\Provider\Address;
@@ -31,6 +32,7 @@ use Sabre\VObject\Component\VCalendar;
 use Sabre\VObject\Component\VEvent;
 use Sabre\VObject\ITip\Message;
 use Sabre\VObject\Parameter;
+use Sabre\VObject\Property;
 use Sabre\VObject\Reader;
 
 /**
@@ -102,12 +104,26 @@ class IMipPlugin extends SabreIMipPlugin {
 	#[\Override]
 	public function schedule(Message $iTipMessage) {
 
-		// Not sending any emails if the system considers the update insignificant
+		// An insignificant REQUEST still has to reach attendees: their
+		// calendar clients need the new .ics to resync (e.g. after an
+		// attendee-only edit), but the mail does not need a rendered body -
+		// clients process the calendar part without surfacing a "meeting
+		// updated" message nobody can act on.
+		$bodylessUpdate = false;
+		$insignificantRequest = false;
 		if (!$iTipMessage->significantChange) {
-			if (!$iTipMessage->scheduleStatus) {
-				$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
+			if (strcasecmp($iTipMessage->method, 'REQUEST') !== 0) {
+				if (!$iTipMessage->scheduleStatus) {
+					$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
+				}
+				return;
 			}
-			return;
+			// A local attendee already received the update through
+			// scheduleLocalDelivery; a bodyless email would duplicate it.
+			if ($iTipMessage->getScheduleStatus() === '1.2') {
+				return;
+			}
+			$insignificantRequest = true;
 		}
 
 		if (parse_url($iTipMessage->sender, PHP_URL_SCHEME) !== 'mailto'
@@ -177,6 +193,39 @@ class IMipPlugin extends SabreIMipPlugin {
 			));
 
 			$modifiedInstances = $changedInstances !== [] ? $changedInstances : $allInstances;
+
+			if ($insignificantRequest) {
+				// The broker's significant-property set is narrower than what
+				// the email renders (e.g. URL is diffed in the body but not
+				// flagged significant): any rendered diff still deserves the
+				// full mail, while a message carrying no diff at all has
+				// nothing to resync either.
+				$anyDiff = false;
+				$visibleDiff = false;
+				foreach ($allInstances as $pair) {
+					if ($pair['old'] === null) {
+						$anyDiff = true;
+						$visibleDiff = true;
+						break;
+					}
+					$diff = $this->imipService->diffInstance($pair['new'], $pair['old']);
+					if ($diff !== []) {
+						$anyDiff = true;
+						if (array_diff($diff, ['SEQUENCE', 'LAST-MODIFIED']) !== []) {
+							$visibleDiff = true;
+							break;
+						}
+					}
+					if ($this->attendeeListChanged($pair['new'], $pair['old'])) {
+						$anyDiff = true;
+					}
+				}
+				if (!$anyDiff) {
+					$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
+					return;
+				}
+				$bodylessUpdate = !$visibleDiff;
+			}
 		}
 		// For CANCEL/REPLY only ever consume the new instance, so there's no old instance to diff against or compare
 		else {
@@ -189,7 +238,7 @@ class IMipPlugin extends SabreIMipPlugin {
 		// No VEvents in the message at all - this shouldn't happen if there is significant change yet here we are
 		// The scheduling status is debatable
 		if (empty($modifiedInstances)) {
-			$this->logger->warning('iTip message said the change was significant but the message contained no VEvents');
+			$this->logger->warning('iTip message contained no VEvents');
 			$iTipMessage->scheduleStatus = '1.0;We got the message, but it\'s not significant enough to warrant an email';
 			return;
 		}
@@ -251,7 +300,7 @@ class IMipPlugin extends SabreIMipPlugin {
 			$senderName = $this->getSenderNameFor($sender);
 		}
 
-		$template = match ($method) {
+		$template = $bodylessUpdate ? null : match ($method) {
 			self::METHOD_REPLY => $this->imipService->buildReplyEmail($iTipMessage, $vEvent, $recipient, $recipientName, $sender, $senderName),
 			self::METHOD_CANCEL => $this->imipService->buildCancellationEmail($vEvent, $recipient, $recipientName, $sender, $senderName),
 			default => $this->imipService->buildRequestEmail($iTipMessage, $vEvent, $oldVevent, $attendee, $recipient, $recipientName, $sender, $senderName, $lastOccurrence),
@@ -290,9 +339,17 @@ class IMipPlugin extends SabreIMipPlugin {
 				$message->setTo(
 					(new Address($recipient, $recipientName))
 				);
-				$message->setSubject($template->renderSubject());
-				$message->setBodyPlain($template->renderText());
-				$message->setBodyHtml($template->renderHtml());
+				if ($template === null) {
+					$message->setSubject($this->imipService->getBodylessUpdateSubject($vEvent));
+					$message->setBodyPlain('');
+					$message->setBodyHtml('');
+					// The provider IMessage interface exposes no custom headers:
+					// Auto-Submitted is only set on the Symfony mailer path.
+				} else {
+					$message->setSubject($template->renderSubject());
+					$message->setBodyPlain($template->renderText());
+					$message->setBodyHtml($template->renderHtml());
+				}
 				// Adding name=event.ics is a trick to make the invitation also appear
 				// as a file attachment in mail clients like Thunderbird or Evolution.
 				$message->setAttachments((new Attachment(
@@ -313,7 +370,14 @@ class IMipPlugin extends SabreIMipPlugin {
 				$message->setReplyTo(
 					(($senderName !== null) ? [$sender => $senderName] : [$sender])
 				);
-				$message->useTemplate($template);
+				if ($template === null) {
+					$message->setSubject($this->imipService->getBodylessUpdateSubject($vEvent));
+					$message->setPlainBody('');
+					$message->setHtmlBody('');
+					$message->setAutoSubmitted(AutoSubmitted::VALUE_AUTO_GENERATED);
+				} else {
+					$message->useTemplate($template);
+				}
 				// Using a different content type because Symfony Mailer/Mime will append the name to
 				// the content type header and attachInline does not allow null.
 				$message->attachInline(
@@ -368,6 +432,23 @@ class IMipPlugin extends SabreIMipPlugin {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Whether the attendee list differs between two versions of the same
+	 * instance; diffInstance() only covers event properties, but an
+	 * attendee-set change still justifies resyncing the .ics.
+	 */
+	private function attendeeListChanged(VEvent $newEvent, VEvent $oldEvent): bool {
+		$list = static fn (VEvent $event): array => array_map(
+			static fn (Property $attendee): string => strtolower($attendee->getValue()),
+			$event->select('ATTENDEE')
+		);
+		$new = $list($newEvent);
+		$old = $list($oldEvent);
+		sort($new);
+		sort($old);
+		return $new !== $old;
 	}
 
 	/**

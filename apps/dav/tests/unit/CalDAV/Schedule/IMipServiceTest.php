@@ -2869,6 +2869,19 @@ class IMipServiceTest extends TestCase {
 		$this->assertSame([$vEvent1, $vEvent2], $this->service->eventInstances($vCalendar));
 	}
 
+	public function testBodylessUpdateSubject(): void {
+		$vEvent = (new VCalendar())->add('VEVENT', [
+			'UID' => 'uid-1234',
+			'SUMMARY' => 'Fellowship meeting',
+		]);
+		$this->l10n->expects(self::once())
+			->method('t')
+			->with('Invitation updated: %1$s', ['Fellowship meeting'])
+			->willReturn('Invitation updated: Fellowship meeting');
+
+		$this->assertSame('Invitation updated: Fellowship meeting', $this->service->getBodylessUpdateSubject($vEvent));
+	}
+
 	private function stubNow(): void {
 		$this->timeFactory->method('getDateTime')->willReturnCallback(
 			function ($v1, $v2) {

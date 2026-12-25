@@ -154,6 +154,14 @@ class IMipService {
 	}
 
 	/**
+	 * Subject line for an update email that carries no rendered body.
+	 */
+	public function getBodylessUpdateSubject(VEvent $vevent): string {
+		// TRANSLATORS Subject for email, when an invitation is updated. Ex: "Invitation updated: {{Event Name}}"
+		return $this->l10n->t('Invitation updated: %1$s', [self::readPropertyWithDefault($vevent, 'SUMMARY', '')]);
+	}
+
+	/**
 	 * Builds the full REQUEST invitation/update email, including the
 	 * old-vs-new diff and, when the recipient is eligible, the Accept/Decline
 	 * response buttons.
