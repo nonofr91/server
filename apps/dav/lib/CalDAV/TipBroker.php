@@ -39,6 +39,63 @@ class TipBroker extends Broker {
 	];
 
 	/**
+	 * Processes incoming REQUEST messages.
+	 *
+	 * Replaces the attendee's copy of the event with the organizer's
+	 * version. Organizer-supplied VALARMs are stripped before delivery so
+	 * recipients cannot have alarms pushed on them; carry over the alarms
+	 * the recipient stored on their own copy instead of dropping them.
+	 *
+	 * @param VCalendar $existingObject
+	 *
+	 * @return VCalendar|null
+	 */
+	#[\Override]
+	protected function processMessageRequest(Message $itipMessage, ?VCalendar $existingObject = null) {
+		if ($existingObject === null) {
+			return parent::processMessageRequest($itipMessage, $existingObject);
+		}
+		$componentType = $itipMessage->component;
+		$alarms = [];
+		foreach ($existingObject->select($componentType) as $component) {
+			foreach ($component->select('VALARM') as $valarm) {
+				$alarms[self::recurrenceInstanceId($component)][] = clone $valarm;
+			}
+		}
+		$newObject = parent::processMessageRequest($itipMessage, $existingObject);
+		if ($newObject !== null && $alarms !== []) {
+			foreach ($newObject->select($componentType) as $component) {
+				foreach ($alarms[self::recurrenceInstanceId($component)] ?? [] as $valarm) {
+					$component->add($valarm);
+				}
+			}
+		}
+		return $newObject;
+	}
+
+	/**
+	 * Key an instance by its recurrence instant rather than the raw
+	 * RECURRENCE-ID string: the same instance can be expressed with a TZID
+	 * parameter or in UTC and must still match, as upstream's
+	 * processMessageReply already assumes.
+	 */
+	private static function recurrenceInstanceId(Component $component): string {
+		$recurrenceIds = $component->select('RECURRENCE-ID');
+		$recurrenceId = $recurrenceIds === [] ? null : reset($recurrenceIds);
+		if ($recurrenceId instanceof DateTime) {
+			$dateTime = $recurrenceId->getDateTime();
+			if ($dateTime !== null) {
+				return (string)$dateTime->getTimestamp();
+			}
+		}
+		if ($recurrenceId === null) {
+			return 'base';
+		}
+		$value = $recurrenceId->getValue();
+		return 'value:' . (is_string($value) ? $value : implode(',', $value));
+	}
+
+	/**
 	 * Processes incoming CANCEL messages.
 	 *
 	 * This is a message from an organizer, and means that either an
