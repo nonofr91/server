@@ -68,7 +68,9 @@ class BuildCalendarSearchIndexBackgroundJob extends QueuedJob {
 			->setMaxResults(500);
 
 		$result = $query->executeQuery();
+		$hasRows = false;
 		while ($row = $result->fetchAssociative()) {
+			$hasRows = true;
 			$offset = $row['id'];
 
 			$calendarData = $row['calendardata'];
@@ -79,6 +81,9 @@ class BuildCalendarSearchIndexBackgroundJob extends QueuedJob {
 			$this->calDavBackend->updateProperties($row['calendarid'], $row['uri'], $calendarData);
 		}
 
-		return $offset;
+		// An empty range means the remaining objects were deleted after the
+		// job was queued; without this the offset never advances and the job
+		// re-queues itself forever
+		return $hasRows ? $offset : $stopAt;
 	}
 }
