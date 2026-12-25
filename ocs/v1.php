@@ -100,7 +100,9 @@ require_once __DIR__ . '/../lib/OC.php';
 		ApiHelper::respond(OCSController::RESPOND_UNAUTHORISED, 'Unauthorised');
 	} catch (RequestDecodingException $e) {
 		Server::get(LoggerInterface::class)->warning($e->getMessage(), ['exception' => $e]);
-		ApiHelper::respond($e->getHttpStatus(), $e->getMessage() . "\n");
+		// Transport-level decoding errors bypass the legacy v1 status mapping:
+		// the HTTP status is emitted, not swallowed into the OCS meta payload.
+		ApiHelper::respond($e->getHttpStatus(), $e->getMessage() . "\n", [], $e->getHttpStatus());
 	} catch (\Exception $e) {
 		Server::get(LoggerInterface::class)->error($e->getMessage(), ['exception' => $e]);
 

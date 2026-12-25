@@ -327,7 +327,7 @@ class RequestTest extends \Test\TestCase {
 
 	public function testEmptyJsonPostWithDeclaredContentLength(): void {
 		global $data;
-		// a body declared but never delivered (post_max_size, proxy truncation)
+		// a body declared but never delivered (proxy truncation, aborted upload)
 		$data = '';
 		$vars = [
 			'method' => 'POST',
@@ -348,8 +348,35 @@ class RequestTest extends \Test\TestCase {
 			$request->throwDecodingExceptionIfAny();
 			$this->fail('expected a RequestDecodingException');
 		} catch (RequestDecodingException $e) {
-			$this->assertSame(Http::STATUS_REQUEST_ENTITY_TOO_LARGE, $e->getHttpStatus());
+			// a declared body that never arrives is incomplete, not oversized
+			$this->assertSame(Http::STATUS_BAD_REQUEST, $e->getHttpStatus());
 			$this->assertStringContainsString('1048576', $e->getMessage());
+		}
+	}
+
+	public function testJsonBodyDeclaredOverLimitIsRejected(): void {
+		global $data;
+		$data = '';
+		$vars = [
+			'method' => 'POST',
+			'server' => ['CONTENT_TYPE' => 'application/json; utf-8', 'CONTENT_LENGTH' => '9999999999'],
+		];
+
+		$request = new Request(
+			$vars,
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+
+		// a declared body beyond the size budget is rejected with a real
+		// positive size-limit decision, regardless of the actual payload
+		try {
+			$request->throwDecodingExceptionIfAny();
+			$this->fail('expected a RequestDecodingException');
+		} catch (RequestDecodingException $e) {
+			$this->assertSame(Http::STATUS_REQUEST_ENTITY_TOO_LARGE, $e->getHttpStatus());
 		}
 	}
 
