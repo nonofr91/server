@@ -15,6 +15,7 @@ use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\EventDispatcher\IEventListener;
 use OCP\Files\GenericFileException;
+use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 use OCP\FilesMetadata\AMetadataEvent;
 use OCP\FilesMetadata\Event\MetadataBackgroundEvent;
@@ -74,7 +75,12 @@ class GenerateBlurhashMetadata implements IEventListener {
 			return;
 		}
 
-		$preview = $this->preview->getPreview($file, 64, 64, cacheResult: false);
+		try {
+			$preview = $this->preview->getPreview($file, 64, 64, cacheResult: false);
+		} catch (NotFoundException) {
+			// an unhandled file must not abort the metadata refresh of the other listeners
+			return;
+		}
 		$image = @imagecreatefromstring($preview->getContent());
 
 		if (!$image) {
