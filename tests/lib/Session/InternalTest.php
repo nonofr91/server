@@ -10,12 +10,14 @@ declare(strict_types=1);
 namespace Test\Session;
 
 use OC\Authentication\Token\IProvider;
+use OC\Session\CryptoSessionData;
 use OC\Session\Internal;
 use OC\User\Session as UserSession;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Authentication\Token\IToken;
 use OCP\IConfig;
 use OCP\ITempManager;
+use OCP\Security\ICrypto;
 use OCP\Server;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -133,6 +135,76 @@ class InternalTest extends TestCase {
 		$this->assertFalse((bool)ini_get('session.use_cookies'));
 	}
 
+	/**
+	 * A request writes to a session whose stored data gained keys after this
+	 * request's snapshot was taken. The write must reread the store first, or
+	 * the other request's commit is lost (e.g. the share-auth entry written by
+	 * the authenticate POST, seen as a spurious 401 on the next request).
+	 */
+	public function testWriteAfterForeignCommitKeepsForeignData(): void {
+		$session = $this->startRequest();
+		$id = $session->getId();
+
+		// Another request commits to the same session while this one is running
+		file_put_contents($this->getStoragePath($id), serialize(['foreign' => 'entry']));
+
+		$session->set('LAST_ACTIVITY', $this->now);
+		$session->close();
+
+		$this->assertSame('entry', $this->readStoredSession($id)['foreign'] ?? null);
+		$this->assertSame($this->now, $this->readStoredSession($id)['LAST_ACTIVITY'] ?? null);
+	}
+
+	/**
+	 * With the session opened read_and_close, it is closed whenever this
+	 * call runs: remove() must reopen and commit like set() does, or the
+	 * deletion only hits the in-memory snapshot and is never stored.
+	 */
+	public function testRemoveOnClosedSessionIsPersisted(): void {
+		$session = $this->startRequest();
+		$id = $session->getId();
+		$session->set('foo', 'bar');
+		$session->close();
+
+		$session->remove('foo');
+		$session->close();
+
+		$this->assertArrayNotHasKey('foo', $this->readStoredSession($id));
+	}
+
+	/**
+	 * The share-auth entry lives inside the encrypted_session_data blob that
+	 * CryptoSessionData manages on top of Internal. A foreign commit to that
+	 * blob while this request runs must survive the LAST_ACTIVITY write —
+	 * the scenario behind the spurious 401s on password-protected shares.
+	 */
+	public function testForeignCommitToEncryptedBlobSurvivesActivityWrite(): void {
+		$crypto = $this->createMock(ICrypto::class);
+		$crypto->method('encrypt')
+			->willReturnCallback(static fn (string $input): string => '#' . $input . '#');
+		$crypto->method('decrypt')
+			->willReturnCallback(static fn (string $input): string => substr($input, 1, -1));
+
+		$session = new CryptoSessionData($this->startRequest(), $crypto, 'pass');
+		$id = $session->getId();
+
+		// A concurrent request commits its own blob while this one is running
+		file_put_contents($this->getStoragePath($id), serialize([
+			CryptoSessionData::encryptedSessionName => '#' . json_encode(['foreign' => 'entry']) . '#',
+		]));
+
+		$session->set('public_link_authenticated_frontend', 'hash');
+		$session->set('LAST_ACTIVITY', $this->now);
+		$session->close();
+
+		$after = $this->readStoredSession($id);
+		$blob = substr((string)$after[CryptoSessionData::encryptedSessionName], 1, -1);
+		$this->assertSame(
+			['foreign' => 'entry', 'public_link_authenticated_frontend' => 'hash', 'LAST_ACTIVITY' => $this->now],
+			json_decode($blob, true)
+		);
+	}
+
 	public function testRegenerateIdSendsCookieAfterReopen(): void {
 		$session = $this->startRequest();
 		$session->close();
@@ -205,6 +277,22 @@ class InternalTest extends TestCase {
 		$this->assertFalse($staleSession->exists('foo'));
 		$this->assertFalse($staleSession->exists(Internal::SUPERSEDED_AT));
 		$this->assertFalse((bool)ini_get('session.use_cookies'));
+	}
+
+	/**
+	 * The browser sends a session id that the storage no longer has (expired
+	 * file, node-local storage, cleanup job). The id must be replaced even
+	 * when the ini default disables strict mode: accepting it would let the
+	 * next write store an empty session over what that id held elsewhere.
+	 */
+	public function testStoredIdMissingIsReplacedWithStrictModeOffInIni(): void {
+		ini_set('session.use_strict_mode', '0');
+		$lostId = 'lostSessionId0123456789abcdef';
+
+		$session = $this->startRequest($lostId);
+
+		$this->assertNotSame($lostId, $session->getId());
+		$this->assertFileDoesNotExist($this->getStoragePath($lostId));
 	}
 
 	public function testRequestStartingWithinGracePeriodGetsFreshSessionWithoutCookie(): void {
