@@ -8,6 +8,7 @@ declare(strict_types=1);
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+use OC\AppFramework\Http\RequestDecodingException;
 use OC\ServiceUnavailableException;
 use OC\User\LoginException;
 use OCP\HintException;
@@ -83,6 +84,15 @@ require_once __DIR__ . '/lib/OC.php';
 		}
 		http_response_code(429);
 		Server::get(ITemplateManager::class)->printGuestPage('core', '429');
+	} catch (RequestDecodingException $ex) {
+		$request = Server::get(IRequest::class);
+		if (stripos($request->getHeader('Accept'), 'html') === false) {
+			http_response_code($ex->getHttpStatus());
+			header('Content-Type: application/json; charset=utf-8');
+			echo json_encode(['message' => $ex->getMessage()]);
+			exit();
+		}
+		Server::get(ITemplateManager::class)->printErrorPage($ex->getMessage(), $ex->getMessage(), $ex->getHttpStatus());
 	} catch (Exception $ex) {
 		Server::get(LoggerInterface::class)->error($ex->getMessage(), [
 			'app' => 'index',

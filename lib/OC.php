@@ -1159,7 +1159,6 @@ class OC {
 		}
 
 		$request = Server::get(IRequest::class);
-		$request->throwDecodingExceptionIfAny();
 		$requestPath = $request->getRawPathInfo();
 		if ($requestPath === '/heartbeat') {
 			return;
@@ -1186,6 +1185,8 @@ class OC {
 				}
 			}
 		}
+
+		$request->throwDecodingExceptionIfAny();
 
 		$appManager = Server::get(\OCP\App\IAppManager::class);
 
