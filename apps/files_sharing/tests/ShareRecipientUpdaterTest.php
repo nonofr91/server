@@ -251,6 +251,26 @@ class ShareRecipientUpdaterTest extends \Test\TestCase {
 		$this->updater->updateForUser($user1);
 	}
 
+	public function testUpdateForUserClearsGuardOnFailure() {
+		$user1 = $this->createUser('user1', '');
+
+		$this->userMountCache->method('getMountsForUser')
+			->willReturn([]);
+		$this->shareMountProvider->method('getSuperSharesForUser')
+			->willThrowException(new \Exception('share lookup failed'));
+
+		try {
+			$this->updater->updateForUser($user1);
+			$this->fail('the failure should propagate to the caller');
+		} catch (\Exception $e) {
+			$this->assertSame('share lookup failed', $e->getMessage());
+		}
+
+		// a throwing update must not poison the recursion guard: the deferred
+		// refresh relies on later update calls actually running for the user
+		$this->assertFalse($this->updater->isInUpdate($user1));
+	}
+
 	public function testDeletedShare() {
 		$share = $this->createMock(IShare::class);
 		$share->method('getTarget')
