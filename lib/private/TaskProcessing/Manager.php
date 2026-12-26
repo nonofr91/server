@@ -1504,6 +1504,15 @@ class Manager implements IManager {
 				$task->setErrorMessage($error);
 				$this->logger->error($error, ['exception' => $e]);
 			}
+		} else {
+			// The provider reported neither a result nor an error message
+			// (e.g. the request body was truncated by a read timeout), so the
+			// task must not keep its previous status.
+			$task->setStatus(Task::STATUS_FAILED);
+			$task->setEndedAt(time());
+			$error = 'The provider reported the task as finished without a result or an error message';
+			$task->setErrorMessage($error);
+			$this->logger->warning('A TaskProcessing ' . $task->getTaskTypeId() . ' task with id ' . $id . ' finished without a result or an error message');
 		}
 		try {
 			$taskEntity = \OC\TaskProcessing\Db\Task::fromPublicTask($task);
