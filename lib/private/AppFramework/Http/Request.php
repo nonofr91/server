@@ -409,6 +409,13 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 						'Request body exceeds the JSON body limit of ' . $maxBodySize . ' bytes',
 						Http::STATUS_REQUEST_ENTITY_TOO_LARGE,
 					);
+				} elseif ($content !== '' && $declaredLength > 0 && strlen($content) < $declaredLength) {
+					// fewer bytes than declared arrived, so the body is
+					// truncated even when the prefix happens to parse as JSON
+					$this->decodingException = new RequestDecodingException(
+						'Request body is truncated: Content-Length declares ' . $declaredLength . ' bytes but only ' . strlen($content) . ' arrived',
+						Http::STATUS_BAD_REQUEST,
+					);
 				} elseif ($content !== '') {
 					try {
 						$params = json_decode($content, true, flags:JSON_THROW_ON_ERROR);
@@ -452,14 +459,22 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 	}
 
 	/**
-	 * Upper bound for JSON request bodies, in bytes. post_max_size is used as
-	 * the budget; 0/-1 (unlimited) and unparseable values fall back to a
-	 * default matching the shipped post limit.
+	 * Upper bound for JSON request bodies, in bytes. post_max_size is the
+	 * configured input budget, but the body is buffered in memory, so the
+	 * memory limit bounds it too: large-file upload guidance raises
+	 * post_max_size into the gigabytes for uploads that stream to disk, which
+	 * says nothing about what a JSON string may occupy. 0/-1 (unlimited) and
+	 * unparseable values fall back to a default matching the shipped post
+	 * limit.
 	 */
 	private function maxJsonBodySize(): int {
 		$limit = Util::computerFileSize((string)ini_get('post_max_size'));
 		if ($limit === false || $limit <= 0) {
-			return 512 * 1024 * 1024;
+			$limit = 512 * 1024 * 1024;
+		}
+		$memory = Util::computerFileSize((string)ini_get('memory_limit'));
+		if ($memory !== false && $memory > 0) {
+			$limit = min((int)$limit, (int)$memory);
 		}
 		return (int)$limit;
 	}
@@ -468,7 +483,13 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 	public function throwDecodingExceptionIfAny(): void {
 		// Body decoding is lazy, so the guard must trigger it itself: entry
 		// points call this before dispatch, when params have not been read yet.
-		$this->decodeContent();
+		// Only JSON-compatible bodies are decoded eagerly: form-encoded bodies
+		// are read without a size cap, so forcing them here would buffer every
+		// unauthenticated PUT/PATCH/DELETE in full before routing, where they
+		// used to stay lazy until a routed controller consumed the parameters.
+		if (preg_match(self::JSON_CONTENT_TYPE_REGEX, $this->getHeader('Content-Type')) === 1) {
+			$this->decodeContent();
+		}
 		if ($this->decodingException !== null) {
 			throw $this->decodingException;
 		}

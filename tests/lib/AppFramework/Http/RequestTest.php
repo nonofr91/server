@@ -357,9 +357,21 @@ class RequestTest extends \Test\TestCase {
 	public function testJsonBodyDeclaredOverLimitIsRejected(): void {
 		global $data;
 		$data = '';
+		// the declared length must top the size budget whatever the host
+		// configuration: recommended post_max_size values reach the gigabytes,
+		// so a hard-coded length can end up inside the limit on a machine that
+		// follows them
+		$probeRequest = new Request(
+			['method' => 'GET', 'server' => []],
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+		$probe = new \ReflectionMethod(Request::class, 'maxJsonBodySize');
 		$vars = [
 			'method' => 'POST',
-			'server' => ['CONTENT_TYPE' => 'application/json; utf-8', 'CONTENT_LENGTH' => '9999999999'],
+			'server' => ['CONTENT_TYPE' => 'application/json; utf-8', 'CONTENT_LENGTH' => (string)($probe->invoke($probeRequest) + 1)],
 		];
 
 		$request = new Request(
@@ -399,6 +411,81 @@ class RequestTest extends \Test\TestCase {
 		// chunked/undeclared bodies may legitimately be empty: no decoding error
 		$request->throwDecodingExceptionIfAny();
 		$this->assertSame([], $request->post);
+	}
+
+	public function testFormBodyIsNotEagerlyDecoded(): void {
+		global $data;
+		$data = 'a=1&b=2';
+		$vars = [
+			'method' => 'PUT',
+			'server' => ['CONTENT_TYPE' => 'application/x-www-form-urlencoded', 'CONTENT_LENGTH' => (string)strlen($data)],
+		];
+
+		$request = new Request(
+			$vars,
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+
+		// form-encoded bodies are read without a size cap, so the pre-dispatch
+		// guard must not buffer them: decoding stays lazy exactly as before
+		$request->throwDecodingExceptionIfAny();
+		$decoded = new \ReflectionProperty(Request::class, 'contentDecoded');
+		$this->assertFalse($decoded->getValue($request));
+
+		// the lazy path still parses the body when a controller consumes it
+		$this->assertSame('1', $request->getParam('a'));
+	}
+
+	public function testJsonBodyMatchingDeclaredLengthIsDecoded(): void {
+		global $data;
+		$data = '{"a":1}';
+		$vars = [
+			'method' => 'POST',
+			'server' => ['CONTENT_TYPE' => 'application/json; utf-8', 'CONTENT_LENGTH' => (string)strlen($data)],
+		];
+
+		$request = new Request(
+			$vars,
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+
+		// a complete body whose byte count matches the declaration decodes
+		// normally: the truncation check must not reject well-formed input
+		$request->throwDecodingExceptionIfAny();
+		$this->assertSame(1, $request->getParam('a'));
+	}
+
+	public function testJsonBodyTruncatedBelowDeclaredLengthIsRejected(): void {
+		global $data;
+		$data = '{"a":1}';
+		$vars = [
+			'method' => 'POST',
+			'server' => ['CONTENT_TYPE' => 'application/json; utf-8', 'CONTENT_LENGTH' => (string)(strlen($data) + 10)],
+		];
+
+		$request = new Request(
+			$vars,
+			$this->requestId,
+			$this->config,
+			$this->csrfTokenManager,
+			$this->stream
+		);
+
+		// the payload parses as valid JSON, but fewer bytes than declared
+		// arrived: the body is truncated, not well-formed
+		try {
+			$request->throwDecodingExceptionIfAny();
+			$this->fail('expected a RequestDecodingException');
+		} catch (RequestDecodingException $e) {
+			$this->assertSame(Http::STATUS_BAD_REQUEST, $e->getHttpStatus());
+			$this->assertStringContainsString('truncated', $e->getMessage());
+		}
 	}
 
 	public function testMalformedJsonPostThrowsOnGuard(): void {
