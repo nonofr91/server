@@ -89,13 +89,14 @@ class PreviewMapper extends QBMapper {
 			$column = $preview->propertyToColumn($property);
 			$getter = 'get' . ucfirst($property);
 			$type = $this->getParameterTypeForProperty($preview, $property);
+			/** @psalm-suppress ArgumentTypeCoercion the type constants are a subset of the accepted union, as in QBMapper */
 			$qb->setValue($column, $qb->createNamedParameter($preview->$getter(), $type));
 		}
 
 		$sql = $qb->getSQL();
 		$platform = $this->db->getDatabaseProvider();
 		if ($platform === IDBConnection::PLATFORM_MYSQL || $platform === IDBConnection::PLATFORM_MARIADB) {
-			$sql = preg_replace('/^INSERT/i', 'INSERT IGNORE', $sql, 1);
+			$sql = preg_replace('/^INSERT/i', 'INSERT IGNORE', $sql, 1) ?? $sql;
 		} elseif ($platform === IDBConnection::PLATFORM_ORACLE) {
 			// Oracle knows neither INSERT IGNORE nor ON CONFLICT
 			try {
