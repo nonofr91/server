@@ -20,7 +20,7 @@ jobs:
   changes:
     # Only run on stableXX branches
     if: startsWith(github.base_ref, 'stable')
-    runs-on: ubuntu-latest-low
+    runs-on: ubuntu-latest
     outputs:
       migrations: ${{ steps.changes.outputs.migrations }}
       migrations_files: ${{ steps.changes.outputs.migrations_files }}
@@ -38,7 +38,7 @@ jobs:
   summary:
     permissions:
       contents: none
-    runs-on: ubuntu-latest-low
+    runs-on: ubuntu-latest
     needs: changes
 
     if: always()
