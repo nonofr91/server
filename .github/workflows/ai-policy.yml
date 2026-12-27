@@ -34,7 +34,7 @@ jobs:
         env:
           # Fall back to the default token when the PAT is unavailable
           # (e.g. Dependabot- or fork-triggered runs don't receive Actions secrets)
-          GH_TOKEN: ${{ secrets.COMMAND_BOT_PAT || github.token }}
+          GH_TOKEN: ${{ github.token || github.token }}
           COMMITS_URL: ${{ github.event.pull_request.commits_url }}
         run: |
           set -euo pipefail
@@ -129,7 +129,7 @@ jobs:
         env:
           # Fall back to the default token when the PAT is unavailable
           # (e.g. Dependabot- or fork-triggered runs don't receive Actions secrets)
-          GH_TOKEN: ${{ secrets.COMMAND_BOT_PAT || github.token }}
+          GH_TOKEN: ${{ github.token || github.token }}
         run: |
           gh api "repos/${{ github.repository }}/labels" \
             --method POST \
@@ -146,7 +146,7 @@ jobs:
         env:
           # Fall back to the default token when the PAT is unavailable
           # (e.g. Dependabot- or fork-triggered runs don't receive Actions secrets)
-          GH_TOKEN: ${{ secrets.COMMAND_BOT_PAT || github.token }}
+          GH_TOKEN: ${{ github.token || github.token }}
         run: |
           gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels" \
             --method POST \
