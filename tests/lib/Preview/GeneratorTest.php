@@ -979,8 +979,8 @@ class GeneratorTest extends TestCase {
 			->with($provider, $file, $expectedSize, $expectedSize)
 			->willReturn($this->getMockImage($expectedSize, $expectedSize, 'my data'));
 
-		$this->getAutoMock(PreviewMapper::class)->method('insert')
-			->willReturnCallback(fn (Preview $preview): Preview => $preview);
+		$this->getAutoMock(PreviewMapper::class)->method('insertIgnoreConflict')
+			->willReturn(1);
 		$this->getAutoMock(StorageFactory::class)->method('writePreview')
 			->willReturn(1000);
 
