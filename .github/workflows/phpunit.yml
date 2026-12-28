@@ -5,8 +5,6 @@ name: PHPUnit
 
 on:
   pull_request:
-  schedule:
-    - cron: "5 2 * * *"
 
 permissions:
   contents: read
