@@ -10,8 +10,6 @@ name: Node tests
 
 on:
   pull_request:
-  schedule:
-    - cron: "5 2 * * *"
 
 permissions:
   contents: read
