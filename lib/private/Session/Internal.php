@@ -47,11 +47,6 @@ class Internal extends Session {
 	private bool $cookieAllowed = true;
 
 	/**
-	 * The session.use_strict_mode value to restore before the next session start
-	 */
-	private ?string $strictModeToRestore = null;
-
-	/**
 	 * @param string $name
 	 * @throws \Exception
 	 */
@@ -114,8 +109,10 @@ class Internal extends Session {
 	 */
 	#[\Override]
 	public function remove(string $key) {
-		if (isset($_SESSION[$key])) {
-			unset($_SESSION[$key]);
+		$reopened = $this->reopen();
+		unset($_SESSION[$key]);
+		if ($reopened) {
+			$this->close();
 		}
 	}
 
@@ -129,7 +126,9 @@ class Internal extends Session {
 
 	#[\Override]
 	public function close() {
-		$this->invoke('session_write_close');
+		if ($this->isActive()) {
+			$this->invoke('session_write_close');
+		}
 		parent::close();
 	}
 
@@ -246,19 +245,21 @@ class Internal extends Session {
 		$sessionParams = [
 			'cookie_samesite' => 'Lax',
 			'use_cookies' => $sendCookie,
+			// An id that is not in the storage must never be accepted: on the
+			// next write the empty session would overwrite what it held. Needs
+			// handler id validation (files, redis and memcached provide it).
+			'use_strict_mode' => true,
 		];
 		// session_start() options stay set for the rest of the request
 		if (!$strictMode) {
-			$this->strictModeToRestore ??= (string)ini_get('session.use_strict_mode');
 			$sessionParams['use_strict_mode'] = false;
-		} elseif ($this->strictModeToRestore !== null) {
-			$sessionParams['use_strict_mode'] = $this->strictModeToRestore;
-			$this->strictModeToRestore = null;
 		}
-		if (\OC::hasSessionRelaxedExpiry()) {
-			$sessionParams['read_and_close'] = $readAndClose;
-		}
+		// Read the session but release it right away: writes reopen it and
+		// reread the stored data first, so a commit another request made since
+		// this one started is picked up instead of overwritten.
+		$sessionParams['read_and_close'] = $readAndClose;
 		$this->invoke('session_start', [$sessionParams]);
+		$this->sessionClosed = !$this->isActive();
 	}
 
 	private function restartWithCookie(): void {
@@ -314,13 +315,15 @@ class Internal extends Session {
 		$this->logger->debug('Request uses a session id that was replaced at {supersededAt}', [
 			'supersededAt' => $supersededAt,
 		]);
-		$this->invoke('session_abort', [], true);
+		if ($this->isActive()) {
+			$this->invoke('session_abort', [], true);
+		}
 		$_SESSION = [];
 		$this->cookieAllowed = $atRequestStart && $this->timeFactory->getTime() - $supersededAt >= self::SUPERSEDED_GRACE_PERIOD;
-		$freshId = $this->invoke('session_create_id', [], true);
-		if (is_string($freshId) && $this->invoke('session_id', [$freshId], true) !== false) {
-			$this->startSession(readAndClose: $atRequestStart, sendCookie: $this->cookieAllowed);
-		}
+		// session_id('') lets the handler mint a fresh id under strict-mode
+		// validation; it is unique to this request so keeping it open loses no commit
+		$this->invoke('session_id', [''], true);
+		$this->startSession(readAndClose: false, sendCookie: $this->cookieAllowed);
 		$this->sessionClosed = !$this->isActive();
 	}
 }
