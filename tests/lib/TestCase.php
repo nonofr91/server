@@ -701,8 +701,9 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase {
 		}
 
 		$reflectionClass = new \ReflectionClass($this);
-		/** @psalm-suppress InternalMethod */
-		$reflectionMethod = $reflectionClass->getMethod($this->name());
+		/** @psalm-suppress InternalMethod,UndefinedMethod — getName exists on PHPUnit < 10 only, hence the runtime dispatch */
+		$testMethodName = method_exists($this, 'name') ? $this->name() : $this->getName(false);
+		$reflectionMethod = $reflectionClass->getMethod($testMethodName);
 		$doc = ($reflectionClass->getDocComment() ?: '') . "\n" . ($reflectionMethod->getDocComment() ?: '');
 
 		if (class_exists(Group::class)) {
