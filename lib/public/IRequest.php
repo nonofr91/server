@@ -355,7 +355,8 @@ interface IRequest {
 	public function getServerHost(): string;
 
 	/**
-	 * Throws any stored request-content decoding exception.
+	 * Decodes the request body if needed and throws any stored request-content
+	 * decoding exception.
 	 *
 	 * Currently this is used for JSON decoding errors, but implementations may
 	 * throw other decoding-related exceptions in the future.

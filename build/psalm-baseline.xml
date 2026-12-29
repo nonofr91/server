@@ -7151,7 +7151,6 @@
       <code><![CDATA[$this->getOverwriteHost()]]></code>
     </NullableReturnStatement>
     <PossiblyFalseArgument>
-      <code><![CDATA[$content]]></code>
       <code><![CDATA[file_get_contents($this->inputStream)]]></code>
       <code><![CDATA[realpath($this->server['SCRIPT_FILENAME'])]]></code>
       <code><![CDATA[session_name()]]></code>

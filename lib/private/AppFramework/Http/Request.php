@@ -12,10 +12,12 @@ namespace OC\AppFramework\Http;
 use OC\Security\CSRF\CsrfToken;
 use OC\Security\CSRF\CsrfTokenManager;
 use OC\Security\TrustedDomainHelper;
+use OCP\AppFramework\Http;
 use OCP\IConfig;
 use OCP\IRequest;
 use OCP\IRequestId;
 use OCP\Server;
+use OCP\Util;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\IpUtils;
 
@@ -88,7 +90,7 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 	/**
 	 * Deferred decoding error from the request body, if any.
 	 */
-	private ?\JsonException $decodingException = null;
+	private ?RequestDecodingException $decodingException = null;
 
 	/**
 	 * @param array $vars Associative request data with the following optional keys:
@@ -386,12 +388,57 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 
 		// JSON-compatible content types must be decoded manually.
 		if (preg_match(self::JSON_CONTENT_TYPE_REGEX, $this->getHeader('Content-Type')) === 1) {
-			$content = file_get_contents($this->inputStream);
-			if ($content !== '') {
-				try {
-					$params = json_decode($content, true, flags:JSON_THROW_ON_ERROR);
-				} catch (\JsonException $e) {
-					$this->decodingException = $e;
+			$maxBodySize = $this->maxJsonBodySize();
+			$declaredLength = (int)$this->getHeader('Content-Length');
+			if ($declaredLength > $maxBodySize) {
+				// php://input is not bounded by post_max_size; the cap is
+				// enforced here so a declared oversized body is never read.
+				$this->decodingException = new RequestDecodingException(
+					'Request body declares ' . $declaredLength . ' bytes, exceeding the JSON body limit of ' . $maxBodySize . ' bytes',
+					Http::STATUS_REQUEST_ENTITY_TOO_LARGE,
+				);
+			} else {
+				// one byte past the limit detects oversized bodies without
+				// trusting Content-Length — only below PHP_INT_MAX, where the
+				// extra byte is representable; at PHP_INT_MAX no string can
+				// exceed the limit, so the read is already exact
+				$readLength = $maxBodySize < PHP_INT_MAX ? $maxBodySize + 1 : $maxBodySize;
+				$content = file_get_contents($this->inputStream, false, null, 0, $readLength);
+				if ($content === false) {
+					$this->decodingException = new RequestDecodingException(
+						'Could not read the request body',
+						Http::STATUS_BAD_REQUEST,
+					);
+				} elseif (strlen($content) > $maxBodySize) {
+					$this->decodingException = new RequestDecodingException(
+						'Request body exceeds the JSON body limit of ' . $maxBodySize . ' bytes',
+						Http::STATUS_REQUEST_ENTITY_TOO_LARGE,
+					);
+				} elseif ($content !== '' && $declaredLength > 0 && strlen($content) < $declaredLength) {
+					// fewer bytes than declared arrived, so the body is
+					// truncated even when the prefix happens to parse as JSON
+					$this->decodingException = new RequestDecodingException(
+						'Request body is truncated: Content-Length declares ' . $declaredLength . ' bytes but only ' . strlen($content) . ' arrived',
+						Http::STATUS_BAD_REQUEST,
+					);
+				} elseif ($content !== '') {
+					try {
+						$params = json_decode($content, true, flags:JSON_THROW_ON_ERROR);
+					} catch (\JsonException $e) {
+						$this->decodingException = new RequestDecodingException(
+							'Could not decode JSON request body: ' . $e->getMessage(),
+							Http::STATUS_BAD_REQUEST,
+							$e,
+						);
+					}
+				} elseif ($declaredLength > 0) {
+					// A declared body that never arrives was dropped or truncated
+					// on the way in (proxy limit, aborted upload, framing error);
+					// the message is incomplete, not oversized.
+					$this->decodingException = new RequestDecodingException(
+						'Request body is empty although Content-Length declares ' . $declaredLength . ' bytes',
+						Http::STATUS_BAD_REQUEST,
+					);
 				}
 			}
 			if (\is_array($params) && \count($params) > 0) {
@@ -416,8 +463,38 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 		$this->contentDecoded = true;
 	}
 
+	/**
+	 * Upper bound for JSON request bodies, in bytes. post_max_size is the
+	 * configured input budget, but the body is buffered in memory, so the
+	 * memory limit bounds it too: large-file upload guidance raises
+	 * post_max_size into the gigabytes for uploads that stream to disk, which
+	 * says nothing about what a JSON string may occupy. 0/-1 (unlimited) and
+	 * unparseable values fall back to a default matching the shipped post
+	 * limit.
+	 */
+	private function maxJsonBodySize(): int {
+		$limit = Util::computerFileSize((string)ini_get('post_max_size'));
+		if ($limit === false || $limit <= 0) {
+			$limit = 512 * 1024 * 1024;
+		}
+		$memory = Util::computerFileSize((string)ini_get('memory_limit'));
+		if ($memory !== false && $memory > 0) {
+			$limit = min((int)$limit, (int)$memory);
+		}
+		return (int)$limit;
+	}
+
 	#[\Override]
 	public function throwDecodingExceptionIfAny(): void {
+		// Body decoding is lazy, so the guard must trigger it itself: entry
+		// points call this before dispatch, when params have not been read yet.
+		// Only JSON-compatible bodies are decoded eagerly: form-encoded bodies
+		// are read without a size cap, so forcing them here would buffer every
+		// unauthenticated PUT/PATCH/DELETE in full before routing, where they
+		// used to stay lazy until a routed controller consumed the parameters.
+		if (preg_match(self::JSON_CONTENT_TYPE_REGEX, $this->getHeader('Content-Type')) === 1) {
+			$this->decodeContent();
+		}
 		if ($this->decodingException !== null) {
 			throw $this->decodingException;
 		}
