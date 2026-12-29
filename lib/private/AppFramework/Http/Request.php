@@ -398,7 +398,12 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 					Http::STATUS_REQUEST_ENTITY_TOO_LARGE,
 				);
 			} else {
-				$content = file_get_contents($this->inputStream, false, null, 0, $maxBodySize + 1);
+				// one byte past the limit detects oversized bodies without
+				// trusting Content-Length — only below PHP_INT_MAX, where the
+				// extra byte is representable; at PHP_INT_MAX no string can
+				// exceed the limit, so the read is already exact
+				$readLength = $maxBodySize < PHP_INT_MAX ? $maxBodySize + 1 : $maxBodySize;
+				$content = file_get_contents($this->inputStream, false, null, 0, $readLength);
 				if ($content === false) {
 					$this->decodingException = new RequestDecodingException(
 						'Could not read the request body',
