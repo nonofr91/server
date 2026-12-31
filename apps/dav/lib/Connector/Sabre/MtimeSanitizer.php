@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace OCA\DAV\Connector\Sabre;
 
 class MtimeSanitizer {
-	public static function sanitizeMtime(string $mtimeFromRequest): int {
+	public static function sanitizeMtime(string $mtimeFromRequest, string $headerName = 'X-OC-MTime'): int {
 		// In PHP 5.X "is_numeric" returns true for strings in hexadecimal
 		// notation. This is no longer the case in PHP 7.X, so this check
 		// ensures that strings with hexadecimal notations fail too in PHP 5.X.
@@ -18,7 +18,8 @@ class MtimeSanitizer {
 		if ($isHexadecimal || !is_numeric($mtimeFromRequest)) {
 			throw new \InvalidArgumentException(
 				sprintf(
-					'X-OC-MTime header must be a valid integer (unix timestamp), got "%s".',
+					'%s header must be a valid integer (unix timestamp), got "%s".',
+					$headerName,
 					$mtimeFromRequest
 				)
 			);
@@ -28,7 +29,8 @@ class MtimeSanitizer {
 		if ((int)$mtimeFromRequest <= 24 * 60 * 60) {
 			throw new \InvalidArgumentException(
 				sprintf(
-					'X-OC-MTime header must be a valid positive unix timestamp greater than one day, got "%s".',
+					'%s header must be a valid positive unix timestamp greater than one day, got "%s".',
+					$headerName,
 					$mtimeFromRequest
 				)
 			);
