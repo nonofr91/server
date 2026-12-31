@@ -38,32 +38,34 @@ class ShareRecipientUpdater {
 		}
 		$this->inUpdate[$user->getUID()] = true;
 
-		$cachedMounts = $this->userMountCache->getMountsForUser($user);
-		$shareMounts = array_filter($cachedMounts, fn (ICachedMountInfo $mount) => $mount->getMountProvider() === MountProvider::class);
-		$mountPoints = array_map(fn (ICachedMountInfo $mount) => $mount->getMountPoint(), $cachedMounts);
-		$mountsByPath = array_combine($mountPoints, $cachedMounts);
+		try {
+			$cachedMounts = $this->userMountCache->getMountsForUser($user);
+			$shareMounts = array_filter($cachedMounts, fn (ICachedMountInfo $mount) => $mount->getMountProvider() === MountProvider::class);
+			$mountPoints = array_map(fn (ICachedMountInfo $mount) => $mount->getMountPoint(), $cachedMounts);
+			$mountsByPath = array_combine($mountPoints, $cachedMounts);
 
-		$shares = $this->shareMountProvider->getSuperSharesForUser($user);
+			$shares = $this->shareMountProvider->getSuperSharesForUser($user);
 
-		// the share mounts have changed if either the number of shares doesn't matched the number of share mounts
-		// or there is a share for which we don't have a mount yet.
-		$mountsChanged = count($shares) !== count($shareMounts);
-		foreach ($shares as $share) {
-			[$parentShare, $groupedShares] = $share;
-			$mountPoint = $this->getMountPointFromTarget($user, $parentShare->getTarget());
-			$mountKey = $parentShare->getNodeId() . '::' . $mountPoint;
-			if (!isset($cachedMounts[$mountKey])) {
-				$mountsChanged = true;
-				$this->shareTargetValidator->verifyMountPoint($user, $parentShare, fn ($path) => $mountsByPath[$path] ?? null, $groupedShares);
+			// the share mounts have changed if either the number of shares doesn't matched the number of share mounts
+			// or there is a share for which we don't have a mount yet.
+			$mountsChanged = count($shares) !== count($shareMounts);
+			foreach ($shares as $share) {
+				[$parentShare, $groupedShares] = $share;
+				$mountPoint = $this->getMountPointFromTarget($user, $parentShare->getTarget());
+				$mountKey = $parentShare->getNodeId() . '::' . $mountPoint;
+				if (!isset($cachedMounts[$mountKey])) {
+					$mountsChanged = true;
+					$this->shareTargetValidator->verifyMountPoint($user, $parentShare, fn ($path) => $mountsByPath[$path] ?? null, $groupedShares);
+				}
 			}
-		}
 
-		if ($mountsChanged) {
-			$newMounts = $this->shareMountProvider->getMountsFromSuperShares($user, $shares, $this->storageFactory);
-			$this->userMountCache->registerMounts($user, $newMounts, [MountProvider::class]);
+			if ($mountsChanged) {
+				$newMounts = $this->shareMountProvider->getMountsFromSuperShares($user, $shares, $this->storageFactory);
+				$this->userMountCache->registerMounts($user, $newMounts, [MountProvider::class]);
+			}
+		} finally {
+			unset($this->inUpdate[$user->getUID()]);
 		}
-
-		unset($this->inUpdate[$user->getUID()]);
 	}
 
 	public function isInUpdate(IUser $user): bool {

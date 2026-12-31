@@ -147,6 +147,33 @@ class SharesUpdatedListenerTest extends \Test\TestCase {
 		$this->sharesUpdatedListener->handle($event);
 	}
 
+	public function testShareAddedMarksUserOnUnexpectedFailure(): void {
+		$share = $this->createMock(IShare::class);
+		$user1 = $this->createUser('user1', '');
+		$user2 = $this->createUser('user2', '');
+
+		$this->manager->method('getUsersForShare')
+			->willReturn([$user1, $user2]);
+
+		$event = new ShareCreatedEvent($share);
+
+		// user1's immediate update fails, e.g. its home folder is not set up yet
+		$this->shareRecipientUpdater
+			->expects($this->exactly(2))
+			->method('updateForAddedShare')
+			->willReturnCallback(function (IUser $user) use ($user1): void {
+				if ($user === $user1) {
+					throw new \RuntimeException('home folder missing');
+				}
+			});
+
+		$this->sharesUpdatedListener->handle($event);
+
+		// user1 is marked for a later refresh instead of aborting the operation
+		$this->assertTrue($this->userConfig->getValueBool('user1', 'files_sharing', ConfigLexicon::USER_NEEDS_SHARE_REFRESH));
+		$this->assertFalse($this->userConfig->getValueBool('user2', 'files_sharing', ConfigLexicon::USER_NEEDS_SHARE_REFRESH));
+	}
+
 	public function testShareAccessUpdated() {
 		$user1 = $this->createUser('user1', '');
 		$user2 = $this->createUser('user2', '');
