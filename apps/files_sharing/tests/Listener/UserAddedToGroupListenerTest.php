@@ -13,6 +13,7 @@ use OCA\Files_Sharing\AppInfo\Application;
 use OCA\Files_Sharing\Listener\UserAddedToGroupListener;
 use OCA\Files_Sharing\Notification\Notifier;
 use OCP\EventDispatcher\Event;
+use OCP\Files\NotFoundException;
 use OCP\Group\Events\UserAddedEvent;
 use OCP\IConfig;
 use OCP\IGroup;
@@ -23,6 +24,7 @@ use OCP\Share\IManager as IShareManager;
 use OCP\Share\IShare;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use Psr\Log\LoggerInterface;
 use Test\Mock\Config\MockUserConfig;
 use Test\TestCase;
 
@@ -51,6 +53,7 @@ class UserAddedToGroupListenerTest extends TestCase {
 			$this->userConfig,
 			$this->shareManager,
 			$this->notificationManager,
+			$this->createMock(LoggerInterface::class),
 		);
 	}
 
@@ -170,6 +173,26 @@ class UserAddedToGroupListenerTest extends TestCase {
 			->method('getSharedWith')
 			->willReturn([$this->getShare('other-group')]);
 		$this->shareManager->expects($this->never())->method('acceptShare');
+
+		$this->listener->handle($this->getEvent());
+	}
+
+	public function testSkipsShareWithUnresolvableNode(): void {
+		$this->enableAutoAccept();
+		$brokenShare = $this->getShare('joined-group');
+		$goodShare = $this->getShare('joined-group');
+
+		$this->shareManager->expects($this->once())
+			->method('getSharedWith')
+			->willReturn([$brokenShare, $goodShare]);
+		$this->shareManager->expects($this->exactly(2))
+			->method('acceptShare')
+			->willReturnCallback(function (IShare $share, string $uid) use ($brokenShare): IShare {
+				if ($share === $brokenShare) {
+					throw new NotFoundException('Node for share not found, fileid: 42');
+				}
+				return $share;
+			});
 
 		$this->listener->handle($this->getEvent());
 	}
