@@ -125,6 +125,18 @@ class File extends Node implements IFile {
 		// verify path of the target
 		$this->verifyPath();
 
+		// validate the timestamp headers before any content is written, so an
+		// invalid header rejects the upload instead of failing after the
+		// existing file has already been replaced
+		try {
+			$mtimeHeader = $this->request->getHeader('x-oc-mtime');
+			$mtime = $mtimeHeader === '' ? null : $this->sanitizeMtime($mtimeHeader);
+			$ctimeHeader = $this->request->getHeader('x-oc-ctime');
+			$ctime = $ctimeHeader === '' ? null : $this->sanitizeMtime($ctimeHeader);
+		} catch (\InvalidArgumentException $e) {
+			throw new BadRequest($e->getMessage(), 0, $e);
+		}
+
 		[$partStorage] = $this->fileView->resolvePath($this->path);
 		if ($partStorage === null) {
 			throw new ServiceUnavailable($this->l10n->t('Failed to get storage for file'));
@@ -349,7 +361,7 @@ class File extends Node implements IFile {
 				}
 			}
 
-			$this->finalizeUpload($storage, $internalPath, $exists, $view);
+			$this->finalizeUpload($storage, $internalPath, $exists, $view, $mtime, $ctime);
 		} catch (StorageNotAvailableException $e) {
 			throw new StorageNotAvailable($this->l10n->t('Failed to check file size: %1$s', [$e->getMessage()]), $e);
 		}
@@ -357,7 +369,7 @@ class File extends Node implements IFile {
 		return '"' . $this->info->getEtag() . '"';
 	}
 
-	private function finalizeUpload(IStorage $storage, string $internalPath, bool $exists, ?View $view): void {
+	private function finalizeUpload(IStorage $storage, string $internalPath, bool $exists, ?View $view, ?int $mtime, ?int $ctime): void {
 		// Since we skipped the view for the final publish step, finalize the file
 		// state explicitly here: update cache/bookkeeping, persist metadata, then
 		// downgrade to a shared lock before emitting post-write hooks so listeners
@@ -369,18 +381,14 @@ class File extends Node implements IFile {
 		];
 
 		// allow sync clients to send the mtime along in a header
-		$mtimeHeader = $this->request->getHeader('x-oc-mtime');
-		if ($mtimeHeader !== '') {
-			$mtime = $this->sanitizeMtime($mtimeHeader);
+		if ($mtime !== null) {
 			if ($this->fileView->touch($this->path, $mtime)) {
 				$this->header('X-OC-MTime: accepted');
 			}
 		}
 
 		// allow sync clients to send the creation time along in a header
-		$ctimeHeader = $this->request->getHeader('x-oc-ctime');
-		if ($ctimeHeader !== '') {
-			$ctime = $this->sanitizeMtime($ctimeHeader);
+		if ($ctime !== null) {
 			$fileInfoUpdate['creation_time'] = $ctime;
 			$this->header('X-OC-CTime: accepted');
 		}
