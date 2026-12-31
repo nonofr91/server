@@ -1886,9 +1886,9 @@ class CalDavBackend extends AbstractBackend implements SyncSupport, Subscription
 	 *
 	 * @throws Forbidden
 	 */
-	public function restoreCalendarObject(array $objectData): void {
+	public function restoreCalendarObject(array $objectData, ?string $calendarData = null): void {
 		$this->cachedObjects = [];
-		$this->atomic(function () use ($objectData): void {
+		$this->atomic(function () use ($objectData, $calendarData): void {
 			$id = (int)$objectData['id'];
 			$restoreUri = str_replace('-deleted.ics', '.ics', $objectData['uri']);
 			$targetObject = $this->getCalendarObject(
@@ -1904,6 +1904,12 @@ class CalDavBackend extends AbstractBackend implements SyncSupport, Subscription
 				->set('uri', $qb->createNamedParameter($restoreUri))
 				->set('deleted_at', $qb->createNamedParameter(null))
 				->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT), IQueryBuilder::PARAM_INT));
+			if ($calendarData !== null) {
+				$update->set('calendardata', $qb->createNamedParameter($calendarData, IQueryBuilder::PARAM_LOB))
+					->set('lastmodified', $qb->createNamedParameter(time()))
+					->set('etag', $qb->createNamedParameter(md5($calendarData)))
+					->set('size', $qb->createNamedParameter(strlen($calendarData)));
+			}
 			$update->executeStatement();
 
 			// Make sure this change is tracked in the changes table

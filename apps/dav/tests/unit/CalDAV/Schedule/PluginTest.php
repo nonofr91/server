@@ -768,4 +768,38 @@ class PluginTest extends TestCase {
 			$newFlag
 		);
 	}
+
+	public function testScheduleLocalDeliveryStripsAlarmsFromAllInstances(): void {
+		// without an acl plugin the parent delivery bails out right after
+		// the strip, leaving the message free of organizer-supplied alarms
+		$this->server->method('getPlugin')->willReturn(null);
+
+		$vCalendar = new VCalendar();
+		$base = $vCalendar->add('VEVENT', []);
+		$base->add('UID', 'uid-1');
+		$base->add('DTSTART', '20240701T080000');
+		$base->add('RRULE', 'FREQ=WEEKLY;COUNT=12');
+		$baseAlarm = $base->add('VALARM', []);
+		$baseAlarm->add('ACTION', 'DISPLAY');
+		$baseAlarm->add('TRIGGER', '-PT15M');
+		$override = $vCalendar->add('VEVENT', []);
+		$override->add('UID', 'uid-1');
+		$override->add('RECURRENCE-ID', '20240715T080000');
+		$override->add('DTSTART', '20240715T080000');
+		$overrideAlarm = $override->add('VALARM', []);
+		$overrideAlarm->add('ACTION', 'DISPLAY');
+		$overrideAlarm->add('TRIGGER', '-PT30M');
+
+		$message = new Message();
+		$message->method = 'REQUEST';
+		$message->uid = 'uid-1';
+		$message->component = 'VEVENT';
+		$message->message = $vCalendar;
+
+		$this->plugin->scheduleLocalDelivery($message);
+
+		foreach ($message->message->VEVENT as $vevent) {
+			$this->assertCount(0, $vevent->select('VALARM'));
+		}
+	}
 }

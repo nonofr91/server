@@ -29,6 +29,8 @@ class DeletedCalendarObject implements IACL, ICalendarObject, IRestorable {
 	) {
 	}
 
+	private ?string $restoredData = null;
+
 	#[\Override]
 	public function delete() {
 		if (!$this->canModify()) {
@@ -100,12 +102,21 @@ class DeletedCalendarObject implements IACL, ICalendarObject, IRestorable {
 		return (int)$this->objectData['size'];
 	}
 
+	/**
+	 * Marks the data to write back on restore, when the restored object is
+	 * a newer revision of the deleted one (see the trashbin's MOVE hooks).
+	 */
+	public function setRestoredData(string $calendardata): void {
+		$this->restoredData = $calendardata;
+		$this->objectData['calendardata'] = $calendardata;
+	}
+
 	#[\Override]
 	public function restore(): void {
 		if (!$this->canModify()) {
 			throw new Forbidden('Read-only sharees cannot restore trashbin entries');
 		}
-		$this->calDavBackend->restoreCalendarObject($this->objectData);
+		$this->calDavBackend->restoreCalendarObject($this->objectData, $this->restoredData);
 	}
 
 	public function getDeletedAt(): ?int {
