@@ -2171,6 +2171,24 @@ class TaskProcessingTest extends \Test\TestCase {
 		self::assertEquals(Task::STATUS_FAILED, $this->manager->getTask($task->getId())->getStatus());
 	}
 
+	public function testSetTaskResultWithoutResultOrErrorFailsTheTask(): void {
+		$this->registerTextToTextProvider();
+
+		$task = new Task(TextToText::ID, ['input' => 'Hello'], 'test', null);
+		$this->manager->scheduleTask($task);
+		$claimed = $this->manager->claimNextScheduledTask([TextToText::ID]);
+
+		// A provider finishing with neither a result nor an error (e.g. a
+		// truncated result request) must still end the task and dispatch a
+		// usable failure event, not crash on a null error message.
+		$this->eventDispatcher->expects($this->once())->method('dispatchTyped')->with(new IsInstanceOf(TaskFailedEvent::class));
+		$this->manager->setTaskResult($claimed->getId(), null, null);
+
+		$task = $this->manager->getTask($claimed->getId());
+		self::assertEquals(Task::STATUS_FAILED, $task->getStatus());
+		self::assertNotEmpty($task->getErrorMessage());
+	}
+
 	public function testUnparseableStuckTaskShouldNotStopOtherStuckTasksFromBeingFailed(): void {
 		$this->registerTextToTextProvider();
 		$brokenTask = $this->createRunningTaskLastUpdated(Manager::STUCK_TASK_MIN_TIMEOUT_SECONDS + 60);
